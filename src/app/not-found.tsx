@@ -1,0 +1,2 @@
+import { Action } from "@/components/ui";
+export default function NotFound() {return <div className="container page"><h1>Page unavailable</h1><p>Check the address or return to the homepage.</p><Action href="/">Go to homepage</Action></div>;}
