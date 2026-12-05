@@ -1,3 +1,9 @@
 import config from "eslint-config-next/core-web-vitals";
 import typescript from "eslint-config-next/typescript";
-export default [...config,...typescript,{ignores:[".next/**","next-env.d.ts","playwright-report/**","test-results/**"]}];
+const eslintConfig = [
+  ...config,
+  ...typescript,
+  { ignores: [".next/**", "next-env.d.ts", "playwright-report/**", "test-results/**"] },
+];
+
+export default eslintConfig;

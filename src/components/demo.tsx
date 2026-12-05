@@ -1,7 +1,12 @@
 "use client";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { completion, profileTasks, sampleProfile, type VerificationState } from "@/lib/profile";
+
+const emptySubscribe = () => () => {};
+function useHydrated() {
+  return useSyncExternalStore(emptySubscribe, () => true, () => false);
+}
 
 export function Profile({interactive=false}: {interactive?:boolean}) {
   const [state, setState] = useState<VerificationState>("Incomplete");
@@ -16,10 +21,11 @@ export function Profile({interactive=false}: {interactive?:boolean}) {
 }
 
 export function AuthDemo({register}: {register:boolean}) {
+  const hydrated = useHydrated();
   const [cleared, setCleared] = useState(false);
   const [method, setMethod] = useState("");
   return <section className="card stack">
-    {!cleared ? <><h2>Simulated security check</h2><p>Try the sandbox checkpoint to see the account options.</p><button className="button" type="button" onClick={() => setCleared(true)}>Continue past demo check</button></> : <>
+    {!cleared ? <><h2>Simulated security check</h2><p>Try the sandbox checkpoint to see the account options.</p><button className="button" type="button" disabled={!hydrated} onClick={() => setCleared(true)}>Continue past demo check</button></> : <>
       <h2>{register ? "Try account setup" : "Choose a demo sign-in method"}</h2>
       <div className="provider-grid">{["Login.gov","Google","Microsoft","Facebook","X","Email and password"].map(item => <button className="button secondary" key={item} type="button" onClick={() => setMethod(item)}>{item} · Demo</button>)}</div>
       {method && <div className="stack" role="status"><p>{method} selected in the sandbox.</p>{register && method === "Email and password" && <p>Sample account: Avery J. Morgan · avery@example.test · 202-555-0100</p>}<Link href={register && method === "Email and password" ? "/verify-email" : "/applicant"}>Continue with sample account</Link></div>}

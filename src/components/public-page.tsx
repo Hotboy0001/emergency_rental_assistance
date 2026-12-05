@@ -1,35 +1,193 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AuthDemo } from "@/components/demo";
-import { Action, Empty } from "@/components/ui";
+import { EligibilityScreener } from "@/components/eligibility-screener";
+import { ProgramDetailsView } from "@/components/program-details";
+import { ProgramDirectory } from "@/components/program-discovery";
+import { Action } from "@/components/ui";
 import { authPages, hasKey, publicPages, roles } from "@/lib/catalog";
 
 export function publicStaticParams() {
-  return [...Object.keys(publicPages), ...Object.keys(authPages), "demo-portals"].map(role => ({role}));
+  return [...Object.keys(publicPages), ...Object.keys(authPages), "demo-portals"].map((role) => ({ role }));
 }
 
-const nextAuth: Record<string, [string,string]> = {
-  "verify-email":["Confirm sample email","/verify-phone"],
-  "verify-phone":["Confirm sample phone","/applicant"],
-  "forgot-password":["Try sample recovery","/recovery"],
-  recovery:["Continue to sample reset","/reset-password"],
-  "reset-password":["Return to sign in","/sign-in"],
-  sessions:["Return to applicant demo","/applicant"],
+const nextAuth: Record<string, [string, string]> = {
+  "verify-email": ["Confirm sample email", "/verify-phone"],
+  "verify-phone": ["Confirm sample phone", "/applicant"],
+  "forgot-password": ["Try sample recovery", "/recovery"],
+  recovery: ["Continue to sample reset", "/reset-password"],
+  "reset-password": ["Return to sign in", "/sign-in"],
+  sessions: ["Return to applicant demo", "/applicant"],
 };
 
-export function PublicPage({page}: {page:string}) {
-  if (page === "demo-portals") return <div className="container narrow page"><h1>Demo portals</h1><p>Browse sample workspaces by role.</p><ul className="card rows">{Object.entries(roles).map(([key, role]) => <li key={key}><Link href={"/"+key}>{role.title}</Link></li>)}</ul></div>;
+export function PublicPage({ page }: { page: string }) {
+  if (page === "demo-portals") {
+    return (
+      <div className="container narrow page">
+        <h1>Demo portals</h1>
+        <p>Browse sample workspaces by role. All portals display synthetic demonstration data only.</p>
+        <ul className="card rows">
+          {Object.entries(roles).map(([key, role]) => (
+            <li key={key}>
+              <Link href={"/" + key}>{role.title}</Link>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
   if (hasKey(authPages, page)) {
     const next = nextAuth[page];
-    return <div className="container narrow page"><p className="eyebrow">Sandbox account</p><h1>{authPages[page]}</h1>{next ? <div className="card stack"><p>This flow uses a prefilled sample account. No message will be sent.</p><Action href={next[1]}>{next[0]}</Action></div> : <AuthDemo register={page === "register"}/>}</div>;
+    return (
+      <div className="container narrow page">
+        <p className="eyebrow">Sandbox account</p>
+        <h1>{authPages[page]}</h1>
+        {next ? (
+          <div className="card stack">
+            <p>This flow uses a prefilled sample account. No message will be sent.</p>
+            <Action href={next[1]}>{next[0]}</Action>
+          </div>
+        ) : (
+          <AuthDemo register={page === "register"} />
+        )}
+      </div>
+    );
   }
-  if (!hasKey(publicPages,page)) notFound();
-  const [title,description] = publicPages[page];
-  return <div className="container narrow page"><h1>{title}</h1><p className="lede">{description}</p>
-    {page === "find-assistance" && <Empty title="No live programs listed"><Link href="/program-details">See what a program listing would include</Link> or <Link href="/eligibility">review the preparation checklist</Link>.</Empty>}
-    {page === "eligibility" && <div className="card"><h2>What to have ready</h2><ul><li>City or county where you rent</li><li>Household size and income information</li><li>Lease and outstanding rent information</li></ul><Link href="/find-assistance">Return to the directory</Link></div>}
-    {page === "faq" && <div className="card"><details><summary>Is HousingBridge accepting applications?</summary><p>Applications and payments shown here are simulated.</p></details><details><summary>How can I get help with verification?</summary><p>Try the assisted verification topic in the support widget.</p></details></div>}
-    {page === "how-it-works" && <ol className="card flow"><li><Link href="/find-assistance">Find a program</Link></li><li><Link href="/eligibility">Prepare your information</Link></li><li><Link href="/applicant/my-applications">Track a sample application</Link></li></ol>}
-    {page === "contact" && <div className="card"><h2>Assisted verification</h2><p>Use the support widget to try requesting help when automated verification is unavailable.</p></div>}
-  </div>;
+  if (!hasKey(publicPages, page)) notFound();
+  const [title, description] = publicPages[page];
+  const widePage = page === "find-assistance" || page === "eligibility" || page === "program-details";
+
+  return (
+    <div className={`container ${widePage ? "" : "narrow "}page`}>
+      <h1>{title}</h1>
+      <p className="lede">{description}</p>
+
+      {page === "find-assistance" && (
+        <Suspense fallback={<div className="card" role="status">Loading fictional programme directory…</div>}>
+          <ProgramDirectory />
+        </Suspense>
+      )}
+
+      {page === "program-details" && (
+        <Suspense fallback={<div className="card" role="status">Loading sample programme details…</div>}>
+          <ProgramDetailsView />
+        </Suspense>
+      )}
+
+      {page === "eligibility" && (
+        <Suspense fallback={<div className="card" role="status">Loading preliminary eligibility screener…</div>}>
+          <EligibilityScreener />
+        </Suspense>
+      )}
+
+      {page === "faq" && (
+        <div className="card stack">
+          <details>
+            <summary>Are these real government rental assistance programmes?</summary>
+            <p>
+              No. HousingBridge is an independent prototype. All listed agencies, service areas, income limits, and application statuses are fictional sample data.
+            </p>
+          </details>
+          <details>
+            <summary>How are sample application drafts stored?</summary>
+            <p>
+              Drafts created in the Applicant portal are stored server-side in a local SQLite database scoped to a random browser-session cookie for up to seven days. Do not enter real personal data.
+            </p>
+          </details>
+          <details>
+            <summary>How can I get help with verification?</summary>
+            <p>Try the assisted verification topic in the support widget or inspect the Applicant identity verification demo.</p>
+          </details>
+        </div>
+      )}
+
+      {page === "how-it-works" && (
+        <ol className="card flow">
+          <li>
+            <Link href="/find-assistance">Search fictional programmes by state, county, or ZIP code</Link>
+          </li>
+          <li>
+            <Link href="/eligibility">Check preliminary sample eligibility against fictional agency policies</Link>
+          </li>
+          <li>
+            <Link href="/applicant/new-application">Create and save a synthetic draft application</Link>
+          </li>
+          <li>
+            <Link href="/applicant/my-applications">Track sample status updates in the applicant workspace</Link>
+          </li>
+        </ol>
+      )}
+
+      {page === "privacy" && (
+        <div className="stack">
+          <div className="notice-banner" role="note">
+            <strong>Do not enter real applicant information:</strong> HousingBridge is an independent prototype with no government affiliation, live authentication, identity proofing, or payment processing.
+          </div>
+
+          <section className="card stack">
+            <h2>Server-side draft storage</h2>
+            <p>
+              When you start a sample draft in <Link href="/applicant/new-application">Applicant → New application</Link>, the server creates a browser-scoped sandbox session using a random <code>HttpOnly</code>, <code>SameSite=Lax</code> cookie (<code>hb_draft_session</code>) valid for up to seven days.
+            </p>
+            <p>
+              Your synthetic draft selections—selected fictional agency, household size, income band, outstanding rent inputs, preset persona/landlord choices, declaration state, and simulated submission status—are stored server-side in a local SQLite database (<code>.housingbridge/drafts.sqlite</code>) keyed by server-generated tenant and owner identifiers.
+            </p>
+            <p>
+              Other browser sessions cannot view or modify your draft, and stale concurrent edits are rejected. Expired draft sessions and their linked draft records are removed automatically when a new draft session starts, and you can delete your active sandbox session and start fresh at any time inside the draft workspace.
+            </p>
+          </section>
+
+          <section className="card stack">
+            <h2>First-party URL parameters and browser-only simulations</h2>
+            <p>
+              Directory filter selections—including state, county, and ZIP code inputs—are placed in first-party URLs (for example, <code>/find-assistance?state=WA&amp;zip=98520</code>) so searches can be shared or reloaded locally.
+            </p>
+            <p>
+              Other interactive features—including the sign-in demo, identity verification result selector, preliminary eligibility screener, and support chat canned messages—operate with synthetic fixtures in browser memory and do not send credentials, files, or messages to external government or commercial services.
+            </p>
+          </section>
+
+          <section className="card stack">
+            <h2>Fictional programmes and prohibited inputs</h2>
+            <ul>
+              <li>All agencies (such as Harbor County, Cedar City, Oakridge County, Mesa Verde, and Bayview) are fictional demonstration entities.</li>
+              <li>Do not submit real names, Social Security numbers, birthdates, street addresses, email addresses, phone numbers, or bank details anywhere in this site.</li>
+              <li>Eligibility screening outputs and simulated submission confirmations carry no legal or financial effect.</li>
+            </ul>
+          </section>
+        </div>
+      )}
+
+      {page === "about" && (
+        <div className="card stack">
+          <h2>Independent prototype scope</h2>
+          <p>
+            HousingBridge demonstrates a shared, multi-agency Emergency Rental Assistance experience designed for potential adoption by authorized U.S. agencies. Every integration, programme listing, and application record in this build is synthetic.
+          </p>
+          <div className="actions">
+            <Link className="button" href="/find-assistance">Browse sample programmes</Link>
+            <Link className="button secondary" href="/demo-portals">Explore role portals</Link>
+          </div>
+        </div>
+      )}
+
+      {page === "terms" && (
+        <div className="card stack">
+          <h2>Demonstration terms</h2>
+          <p>
+            No real assistance applications are accepted, reviewed, or funded through this prototype. Sample eligibility screening and simulated draft submissions are provided solely to evaluate workflows and accessibility.
+          </p>
+        </div>
+      )}
+
+      {page === "contact" && (
+        <div className="card stack">
+          <h2>Assisted verification</h2>
+          <p>Use the support widget in the bottom-right corner to try requesting help when automated verification is unavailable.</p>
+          <Link href="/applicant/identity-verification">Open sample identity verification</Link>
+        </div>
+      )}
+    </div>
+  );
 }

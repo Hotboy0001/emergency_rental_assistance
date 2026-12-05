@@ -1,14 +1,14 @@
 export const publicPages = {
-  about: ["About HousingBridge", "HousingBridge is an independent prototype for a shared rental assistance platform."],
-  "find-assistance": ["Find rental assistance", "Explore how the directory will help households find programs by location."],
-  eligibility: ["Preliminary eligibility", "Participating agencies will set their own eligibility rules. This prototype provides a preparation checklist."],
-  "how-it-works": ["How it works", "Find a program, prepare your information, and follow your application from your dashboard."],
+  about: ["About HousingBridge", "HousingBridge is an independent Emergency Rental Assistance prototype using fictional agencies and synthetic records."],
+  "find-assistance": ["Find rental assistance", "Search fictional sample programmes by state, county, or ZIP code to explore how local availability and policies work."],
+  eligibility: ["Preliminary eligibility", "Test synthetic household details against fictional agency policies. Demonstration screening only — not an official determination."],
+  "how-it-works": ["How it works", "Search fictional programmes, check preliminary sample eligibility, save a draft application, and track simulated status."],
   faq: ["Frequently asked questions", "Answers about using the HousingBridge prototype."],
   contact: ["Contact and support", "Open the support widget to try the sample conversation and assisted verification pathway."],
-  privacy: ["Privacy information", "Use fictional information only. The demonstration keeps its interactive state in the current browser view."],
-  terms: ["Terms of use", "HousingBridge is an independent demonstration. Sample statuses carry no benefit decision or payment commitment."],
+  privacy: ["Privacy and transparency", "How HousingBridge handles browser-only simulations and server-side SQLite draft storage for synthetic prototype data."],
+  terms: ["Terms of use", "HousingBridge is an independent demonstration. Fictional programmes and sample statuses carry no government affiliation, benefit decision, or payment commitment."],
   accessibility: ["Accessibility statement", "The prototype targets WCAG 2.1 AA and includes keyboard navigation, visible focus and reduced-motion support."],
-  "program-details": ["Program details", "A participating agency would publish service area, deadlines, eligibility and documentation requirements here."],
+  "program-details": ["Program details", "Review fictional agency service areas, availability status, income thresholds, and sample documentation rules."],
 } as const;
 
 export const authPages = {

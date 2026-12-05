@@ -1,60 +1,493 @@
 import { expect, test } from "@playwright/test";
 
-test("public information and the sandbox account flow are reachable", async ({page}) => {
+function rectsOverlap(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number }
+) {
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+}
+
+test("public information, homepage location search, and sandbox account flow are reachable", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("link",{name:"Find assistance",exact:true}).first().click();
-  await expect(page.getByRole("heading",{name:"No live programs listed"})).toBeVisible();
-  await page.getByRole("link",{name:"Sign in",exact:true}).click();
-  await page.getByRole("button",{name:"Continue past demo check"}).click();
-  await page.getByRole("button",{name:"Google · Demo"}).click();
-  await page.getByRole("link",{name:"Continue with sample account"}).click();
-  await expect(page.getByRole("heading",{name:"Welcome, Avery"})).toBeVisible();
+  await page.getByLabel("State (optional)").selectOption("WA");
+  await page.getByLabel("ZIP code (optional)").fill("98520");
+  await page.getByRole("button", { name: "Search sample programmes" }).click();
+  await expect(page.getByRole("heading", { name: "Harbor County Rental Stability Program" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByRole("button", { name: "Google · Demo" }).click();
+  await page.getByRole("link", { name: "Continue with sample account" }).click();
+  await expect(page.getByRole("heading", { name: "Welcome, Avery" })).toBeVisible();
 });
 
-test("verification progress and support work with sample data", async ({page}) => {
+test("sign-in checkpoint waits for hydration before accepting clicks under delayed JS", async ({ page }) => {
+  await page.route("**/_next/static/**/*.js*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await route.continue();
+  });
+  await page.goto("/sign-in", { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await expect(page.getByRole("button", { name: "Google · Demo" })).toBeVisible();
+});
+
+test("programme discovery, details, preliminary eligibility, and privacy work accurately", async ({ page }) => {
+  await page.goto("/find-assistance");
+  await expect(page.getByRole("heading", { name: "All sample programmes (5)" })).toBeVisible();
+
+  await page.getByLabel("State").selectOption("WA");
+  await page.getByLabel("County").selectOption("Harbor County");
+  await page.getByRole("button", { name: "Search programmes" }).click();
+  await expect(page.getByRole("heading", { name: "Matching sample programmes (1)" })).toBeVisible();
+  await expect(page.getByText("Open — Accepting sample drafts")).toBeVisible();
+
+  // Error state on invalid ZIP
+  await page.getByLabel("ZIP code (5 digits)").fill("123");
+  await page.getByRole("button", { name: "Search programmes" }).click();
+  await expect(page.getByRole("heading", { name: "Invalid ZIP code format" })).toBeVisible();
+
+  // Empty state on unserved ZIP
+  await page.getByLabel("ZIP code (5 digits)").fill("10001");
+  await page.getByRole("button", { name: "Search programmes" }).click();
+  await expect(page.getByRole("heading", { name: "No fictional programmes match that location" })).toBeVisible();
+  await page.getByRole("button", { name: "Show all sample programmes" }).click();
+  await expect(page.getByRole("heading", { name: "All sample programmes (5)" })).toBeVisible();
+
+  // Programme details
+  await page.getByRole("link", { name: "Programme details" }).first().click();
+  await expect(page.getByRole("heading", { name: "Harbor County Rental Stability Program" })).toBeVisible();
+
+  // Preliminary eligibility screening: blank income rejected, explicit 0 accepted, over-cap notice shown
+  await page.getByRole("link", { name: "Check preliminary eligibility" }).click();
+
+  await page.getByLabel("Sample monthly gross income (USD)").fill("");
+  await page.getByRole("button", { name: "Check sample eligibility" }).click();
+  await expect(page.getByRole("heading", { name: "Check your sample entries" })).toBeVisible();
+  await expect(page.getByText(/between \$0 and \$50,000/)).toBeVisible();
+
+  await page.getByLabel("Sample monthly gross income (USD)").fill("0");
+  await page.getByLabel("Estimated past-due rent balance (USD)").fill("15000");
+  await page.getByRole("button", { name: "Check sample eligibility" }).click();
+  await expect(page.getByRole("heading", { name: /Preliminary demonstration match/ })).toBeVisible();
+  await expect(page.getByText(/not an official government eligibility determination/)).toBeVisible();
+  await expect(page.getByText(/Advertised award cap notice:.*\$9,000 demo award cap/)).toBeVisible();
+
+  // Privacy page accuracy
+  await page.goto("/privacy");
+  await expect(page.getByRole("heading", { name: "Server-side draft storage" })).toBeVisible();
+  await expect(page.getByText("hb_draft_session").first()).toBeVisible();
+  await expect(page.getByText("hb_account_session").first()).toBeVisible();
+  await expect(page.getByText(".housingbridge/drafts.sqlite")).toBeVisible();
+  await expect(page.getByText(/ZIP code inputs.*first-party URLs/i)).toBeVisible();
+  await expect(page.getByText(/Expired draft sessions and their linked draft records are removed/i)).toBeVisible();
+});
+
+test("discovery ZIP input survives a delayed earlier county navigation", async ({ page }) => {
+  await page.goto("/find-assistance");
+  await page.route("**/find-assistance?*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await route.continue();
+  });
+
+  await page.getByLabel("State").selectOption("WA");
+  await page.getByLabel("County").selectOption("Harbor County");
+  await page.getByRole("button", { name: "Search programmes" }).click();
+  await expect(page.getByRole("heading", { name: "Matching sample programmes (1)" })).toBeVisible();
+
+  await page.getByLabel("ZIP code (5 digits)").fill("123");
+  await page.waitForTimeout(500);
+  await expect(page.getByLabel("ZIP code (5 digits)")).toHaveValue("123");
+
+  await page.getByRole("button", { name: "Search programmes" }).click();
+  await expect(page.getByRole("heading", { name: "Invalid ZIP code format" })).toBeVisible();
+});
+
+test("verification progress and support work with sample data", async ({ page }) => {
   await page.goto("/applicant/identity-verification");
-  await expect(page.getByRole("progressbar")).toHaveAttribute("value","60");
+  await expect(page.getByRole("progressbar")).toHaveAttribute("value", "60");
   await page.getByLabel("Simulated identity verification result").selectOption("Complete");
-  await expect(page.getByRole("progressbar")).toHaveAttribute("value","100");
-  await page.getByRole("button",{name:"Support",exact:true}).click();
-  await page.getByRole("button",{name:"Speak to an agent"}).click();
-  await page.getByRole("button",{name:"Send sample offline request"}).click();
+  await expect(page.getByRole("progressbar")).toHaveAttribute("value", "100");
+  await page.getByRole("button", { name: "Support", exact: true }).click();
+  await page.getByRole("button", { name: "Speak to an agent" }).click();
+  await page.getByRole("button", { name: "Send sample offline request" }).click();
   await expect(page.getByRole("log")).toContainText("Sample offline request recorded");
 });
-test("all listed portal sections load and unknown routes return 404", async ({page}) => {
+
+test("all listed portal sections load and unknown routes return 404", async ({ page }) => {
+  test.slow();
   await page.goto("/demo-portals");
-  const portals = await page.locator("main ul a").evaluateAll(links => links.map(link => (link as HTMLAnchorElement).href));
+  const portals = await page.locator("main ul a").evaluateAll((links) => links.map((link) => (link as HTMLAnchorElement).href));
   expect(portals).toHaveLength(5);
   for (const portal of portals) {
     await page.goto(portal);
-    const links = await page.locator(".sidebar nav a").evaluateAll(items => items.map(item => (item as HTMLAnchorElement).href));
+    const links = await page.locator(".sidebar nav a").evaluateAll((items) => items.map((item) => (item as HTMLAnchorElement).href));
     for (const link of links) {
       expect((await page.goto(link))?.status()).toBe(200);
-      await expect(page.getByRole("heading", {level:1})).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     }
   }
-  await page.goto("/agency/unknown-section");
-  await expect(page.getByRole("heading",{name:"Page unavailable"})).toBeVisible();
+  const unknownResponse = await page.goto("/agency/unknown-section");
+  expect(unknownResponse?.status()).toBe(404);
+  await expect(page.getByRole("heading", { name: "Page unavailable" })).toBeVisible();
 });
 
-test("a sandbox draft survives reload and stays private to its browser session", async ({browser, page}) => {
+test("a sandbox draft survives reload, stays private, enforces session bindings on save/submit/reset, and submits", async ({
+  browser,
+  page,
+}) => {
+  test.slow();
+  // Start Harbor draft (revision 0) and open stale copies before agency switch
   await page.goto("/applicant/new-application");
+  await page.getByLabel("Sample agency").selectOption("harbor");
+  await page.getByRole("button", { name: "Start a demo draft" }).click();
+  await expect(page.getByText("Sample agency Harbor County")).toBeVisible({ timeout: 10_000 });
+
+  const staleSaveTab = await page.context().newPage();
+  await staleSaveTab.goto("/applicant/new-application");
+  await expect(staleSaveTab.getByText("Sample agency Harbor County")).toBeVisible();
+
+  const staleResetTab = await page.context().newPage();
+  await staleResetTab.goto("/applicant/new-application");
+  await expect(staleResetTab.getByText("Sample agency Harbor County")).toBeVisible();
+
+  const staleSubmitTab = await page.context().newPage();
+  await staleSubmitTab.goto("/applicant/new-application");
+  await expect(staleSubmitTab.getByText("Sample agency Harbor County")).toBeVisible();
+
+  // Switch agency in primary tab to Cedar City (replacement session at revision 0)
+  await page.getByRole("button", { name: "Start over / switch agency" }).click();
   await page.getByLabel("Sample agency").selectOption("cedar");
-  await page.getByRole("button",{name:"Start a demo draft"}).click();
+  await page.getByRole("button", { name: "Start a demo draft" }).click();
+  await expect(page.getByText("Sample agency Cedar City")).toBeVisible();
+
+  // Stale save tab -> rejected with conflict alert, Cedar remains untouched
+  await staleSaveTab.getByLabel("Months of outstanding rent").selectOption("2");
+  await staleSaveTab.getByLabel("Reason for requesting help").selectOption("lost-income");
+  await staleSaveTab.getByRole("button", { name: "Save draft" }).click();
+  await expect(
+    staleSaveTab.getByText(/changed in another tab or was already submitted/i)
+  ).toBeVisible({ timeout: 15_000 });
+  await staleSaveTab.close();
+
+  // Stale reset tab -> rejected with conflict alert, Cedar session & cookie remain intact
+  await staleResetTab.getByRole("button", { name: "Start over / switch agency" }).click();
+  await expect(
+    staleResetTab.getByText(/changed in another tab or was already submitted/i)
+  ).toBeVisible({ timeout: 15_000 });
+  await staleResetTab.close();
+
+  // Stale submit tab -> rejected with conflict alert, Cedar remains untouched
+  await staleSubmitTab.getByLabel("Months of outstanding rent").selectOption("2");
+  await staleSubmitTab.getByLabel("Reason for requesting help").selectOption("lost-income");
+  await staleSubmitTab.getByLabel("Sample household size").selectOption("2");
+  await staleSubmitTab.getByLabel("Synthetic monthly household income").selectOption("2000-3500");
+  await staleSubmitTab.getByLabel("Sample past-due rent balance (USD, 1–25,000)").fill("2000");
+  await staleSubmitTab.getByLabel("Synthetic applicant profile preset").selectOption("avery-morgan");
+  await staleSubmitTab.getByLabel("Synthetic landlord / property preset").selectOption("harbor-oak");
+  await staleSubmitTab.getByLabel(/synthetic prototype draft/i).check();
+  await staleSubmitTab.getByRole("button", { name: "Submit sample application (Demo)" }).click();
+  await expect(
+    staleSubmitTab.getByText(/changed in another tab or was already submitted/i)
+  ).toBeVisible({ timeout: 15_000 });
+  await staleSubmitTab.close();
+
+  // Replacement Cedar draft remains intact and untouched
+  await page.reload();
+  await expect(page.getByText("Sample agency Cedar City")).toBeVisible();
+  await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("");
+
   await page.getByLabel("Months of outstanding rent").selectOption("3");
-  await page.getByRole("button",{name:"Save draft"}).click();
-  await expect(page.getByText("Draft saved.",{exact:true})).toBeVisible();
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible();
+
+  // Missing and malformed sessionOwner bindings on reset must not clear the active draft
+  await page.evaluate(() => {
+    const input = document.querySelector('form button[class*="compact"]')?.closest("form")?.querySelector('input[name="sessionOwner"]');
+    input?.remove();
+  });
+  await page.getByRole("button", { name: "Start over / switch agency" }).click();
+  await expect(page.getByText("Choose values allowed by this sample agency.")).toBeVisible();
+  await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");
+
+  await page.evaluate(() => {
+    const input = document.querySelector('form button[class*="compact"]')?.closest("form")?.querySelector('input[name="sessionOwner"]') as HTMLInputElement | null;
+    if (input) input.value = "malformed-session-owner";
+  });
+  await page.getByRole("button", { name: "Start over / switch agency" }).click();
+  await expect(page.getByText("Choose values allowed by this sample agency.")).toBeVisible();
+  await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");
+
   await page.reload();
   await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");
-  await page.getByRole("link",{name:"Español"}).click();
+  await page.getByRole("link", { name: "Español" }).click();
   await expect(page.getByLabel("Meses de alquiler pendiente")).toHaveValue("3");
+
+  // Session isolation across contexts
   const other = await browser.newContext();
   try {
     const guest = await other.newPage();
     await guest.goto(page.url());
-    await expect(guest.getByRole("button",{name:"Iniciar un borrador de demostración"})).toBeVisible();
+    await expect(guest.getByRole("button", { name: "Iniciar un borrador de demostración" })).toBeVisible();
     await expect(guest.getByText("Referencia del borrador")).toHaveCount(0);
   } finally {
     await other.close();
   }
+
+  // Switch back to English, verify same-session stale-edit protection, incomplete submit check, and simulate submission
+  await page.getByRole("link", { name: "English" }).click();
+
+  const secondTab = await page.context().newPage();
+  await secondTab.goto("/applicant/new-application");
+  await expect(secondTab.getByLabel("Months of outstanding rent")).toHaveValue("3");
+
+  await page.getByLabel("Reason for requesting help").selectOption("lost-income");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible();
+
+  await secondTab.getByLabel("Months of outstanding rent").selectOption("2");
+  await secondTab.getByRole("button", { name: "Save draft" }).click();
+  await expect(
+    secondTab.getByText(/changed in another tab or was already submitted/i)
+  ).toBeVisible();
+  await secondTab.close();
+
+  await page.getByRole("button", { name: "Submit sample application (Demo)" }).click();
+  await expect(page.getByText(/Complete all required sample fields/i)).toBeVisible();
+
+  await page.getByLabel("Sample household size").selectOption("2");
+  await page.getByLabel("Synthetic monthly household income").selectOption("2000-3500");
+  await page.getByLabel("Sample past-due rent balance (USD, 1–25,000)").fill("3100");
+  await page.getByLabel("Synthetic applicant profile preset").selectOption("avery-morgan");
+  await page.getByLabel("Synthetic landlord / property preset").selectOption("cedar-commons");
+  await page.getByLabel(/synthetic prototype draft/i).check();
+  await page.getByRole("button", { name: "Submit sample application (Demo)" }).click();
+
+  await expect(page.getByText("Sample application submitted (Demo).", { exact: true })).toBeVisible();
+  await expect(page.getByText("Simulated submission confirmation")).toBeVisible();
+  await expect(page.getByText(/HB-SIM-/)).toBeVisible();
+
+  await page.getByRole("link", { name: "My applications" }).click();
+  await expect(page.getByText("Your browser session draft")).toBeVisible();
+  await expect(page.getByText("Submitted (Demo)")).toBeVisible();
+
+  // Valid reset from submitted state works cleanly
+  await page.getByRole("link", { name: "View simulated confirmation" }).click();
+  await page.getByRole("button", { name: "Start a new sample draft" }).click();
+  await expect(page.getByRole("button", { name: "Start a demo draft" })).toBeVisible();
+});
+
+test("floating Support trigger works on mobile, tablet, and desktop without obstructing controls", async ({
+  page,
+}, testInfo) => {
+  test.slow();
+  // Mobile (375x812) and Tablet (768x1024): floating Support visible on initial load, clear of controls
+  for (const vp of [
+    { name: "mobile", width: 375, height: 812 },
+    { name: "tablet", width: 768, height: 1024 },
+  ]) {
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+
+    // /find-assistance at scrollY = 0 (original overlap position)
+    await page.goto("/find-assistance");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const supportBtn = page.getByRole("button", { name: "Support", exact: true });
+    await expect(supportBtn).toBeVisible();
+    const supportBoxFind = await supportBtn.boundingBox();
+    const countySelect = page.getByLabel("County");
+    await expect(countySelect).toBeVisible();
+    const countyBox = await countySelect.boundingBox();
+    expect(supportBoxFind).not.toBeNull();
+    expect(countyBox).not.toBeNull();
+    if (supportBoxFind && countyBox) {
+      expect(supportBoxFind.y + supportBoxFind.height).toBeLessThanOrEqual(vp.height);
+      expect(supportBoxFind.x + supportBoxFind.width).toBeLessThanOrEqual(vp.width);
+      expect(rectsOverlap(countyBox, supportBoxFind), `${vp.name} Support overlaps County at y=0`).toBe(false);
+    }
+    await countySelect.focus();
+    const focusedCountyBox = await countySelect.boundingBox();
+    const supportAfterFocus = await supportBtn.boundingBox();
+    if (focusedCountyBox && supportAfterFocus) {
+      expect(rectsOverlap(focusedCountyBox, supportAfterFocus), `${vp.name} Support overlaps focused County`).toBe(false);
+    }
+    await countySelect.selectOption("Harbor County");
+    await expect(countySelect).toHaveValue("Harbor County");
+    if (vp.name === "mobile") {
+      await page.screenshot({ path: testInfo.outputPath("mobile-find-assistance.png") });
+    }
+
+    // /program-details?program=harbor at scrollY = 0 (original overlap position)
+    await page.goto("/program-details?program=harbor");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(supportBtn).toBeVisible();
+    const supportBoxDetails = await supportBtn.boundingBox();
+    const oakridgeLink = page.getByRole("link", { name: "Oakridge Metro Tenant Assistance" });
+    await expect(oakridgeLink).toBeVisible();
+    const oakridgeBox = await oakridgeLink.boundingBox();
+    expect(supportBoxDetails).not.toBeNull();
+    expect(oakridgeBox).not.toBeNull();
+    if (supportBoxDetails && oakridgeBox) {
+      expect(rectsOverlap(oakridgeBox, supportBoxDetails), `${vp.name} Support overlaps Oakridge at y=0`).toBe(false);
+    }
+    if (vp.name === "mobile") {
+      await page.screenshot({ path: testInfo.outputPath("mobile-program-details.png") });
+    }
+    await oakridgeLink.click();
+    await expect(page.getByRole("heading", { name: "Oakridge Metro Tenant Assistance" })).toBeVisible();
+  }
+
+  // Touch/click, keyboard Enter, Escape dismissal, and focus return check on mobile (375x812) and desktop (1280x800)
+  for (const vp of [
+    { name: "mobile", width: 375, height: 812 },
+    { name: "desktop", width: 1280, height: 800 },
+  ]) {
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    await page.goto("/find-assistance");
+    const supportBtn = page.getByRole("button", { name: "Support", exact: true });
+
+    // Keyboard activation, Escape dismissal, and focus return
+    await supportBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("region", { name: "HousingBridge support" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("region", { name: "HousingBridge support" })).toHaveCount(0);
+    await expect(supportBtn).toBeFocused();
+
+    // Pointer/tap activation and minimize focus return
+    await supportBtn.click();
+    await expect(page.getByRole("region", { name: "HousingBridge support" })).toBeVisible();
+    await page.getByRole("button", { name: "Minimize chat" }).click();
+    await expect(page.getByRole("region", { name: "HousingBridge support" })).toHaveCount(0);
+    await expect(supportBtn).toBeFocused();
+  }
+
+  // Overflow, focus clearance, and bottom-of-page clearance across all 3 viewports
+  const viewports = [
+    { name: "mobile", width: 375, height: 812 },
+    { name: "tablet", width: 768, height: 1024 },
+    { name: "desktop", width: 1280, height: 800 },
+  ];
+  const routes = [
+    "/",
+    "/find-assistance",
+    "/program-details?program=harbor",
+    "/eligibility",
+    "/privacy",
+    "/applicant/new-application",
+  ];
+
+  for (const vp of viewports) {
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    for (const route of routes) {
+      await page.goto(route);
+      const hasOverflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth
+      );
+      expect(hasOverflow, `${vp.name} overflow on ${route}`).toBe(false);
+
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      const supportBox = await page.getByRole("button", { name: "Support", exact: true }).boundingBox();
+      expect(supportBox).not.toBeNull();
+      const bottomBoxes = await page.locator("footer a, main button, main a.button").evaluateAll((els) =>
+        els.map((el) => {
+          const r = el.getBoundingClientRect();
+          return {
+            text: el.textContent?.trim() ?? "",
+            x: r.x,
+            y: r.y,
+            width: r.width,
+            height: r.height,
+          };
+        })
+      );
+      for (const box of bottomBoxes) {
+        if (!supportBox || box.width === 0 || box.height === 0) continue;
+        expect(
+          rectsOverlap(box, supportBox),
+          `${vp.name} support button overlaps "${box.text}" on ${route}`
+        ).toBe(false);
+      }
+    }
+  }
+});
+
+test("desktop floating Support stays clear of controls at 901, 1024, and 1280 widths", async ({
+  page,
+}, testInfo) => {
+  async function assertUnobscuredAndClickable(
+    locator: ReturnType<typeof page.locator>,
+    label: string
+  ) {
+    await expect(locator).toBeVisible();
+    const supportBtn = page.getByRole("button", { name: "Support", exact: true });
+    await expect(supportBtn).toBeVisible();
+    const supportBox = await supportBtn.boundingBox();
+    const targetBox = await locator.boundingBox();
+    expect(supportBox, `${label}: Support boundingBox`).not.toBeNull();
+    expect(targetBox, `${label}: target boundingBox`).not.toBeNull();
+    if (supportBox && targetBox) {
+      expect(rectsOverlap(targetBox, supportBox), `${label}: Support overlaps target`).toBe(false);
+    }
+
+    await locator.focus();
+    const focusedTargetBox = await locator.boundingBox();
+    const focusedSupportBox = await supportBtn.boundingBox();
+    expect(focusedTargetBox).not.toBeNull();
+    expect(focusedSupportBox).not.toBeNull();
+    if (focusedTargetBox && focusedSupportBox) {
+      expect(
+        rectsOverlap(focusedTargetBox, focusedSupportBox),
+        `${label}: Support overlaps focused target`
+      ).toBe(false);
+
+      const hitIsTarget = await locator.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        const hit = document.elementFromPoint(cx, cy);
+        return hit === el || el.contains(hit);
+      });
+      expect(hitIsTarget, `${label}: elementFromPoint obscured`).toBe(true);
+    }
+  }
+
+  // 1) 901 x 800, homepage at initial load — Browse all sample programmes
+  await page.setViewportSize({ width: 901, height: 800 });
+  await page.goto("/");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const browseAllLink = page.getByRole("link", { name: "Browse all sample programmes" });
+  await assertUnobscuredAndClickable(browseAllLink, "901x800 homepage Browse all");
+  await page.screenshot({ path: testInfo.outputPath("desktop-901-home.png") });
+  await browseAllLink.click();
+  await expect(page).toHaveURL(/\/find-assistance/);
+
+  // 2) 1024 x 800, /find-assistance while scrolling — Check eligibility
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await page.goto("/find-assistance");
+  const checkEligLink = page.getByRole("link", { name: "Check eligibility" }).first();
+  await expect(checkEligLink).toBeVisible();
+  const supportBox1024 = await page.getByRole("button", { name: "Support", exact: true }).boundingBox();
+  const eligBoxInitial = await checkEligLink.boundingBox();
+  if (supportBox1024 && eligBoxInitial) {
+    await page.evaluate((delta) => window.scrollBy(0, delta), eligBoxInitial.y - supportBox1024.y);
+  }
+  await assertUnobscuredAndClickable(checkEligLink, "1024x800 discovery Check eligibility");
+  await page.screenshot({ path: testInfo.outputPath("desktop-1024-directory.png") });
+  await checkEligLink.click();
+  await expect(page).toHaveURL(/\/eligibility/);
+
+  // 3) 1280 x 800, /program-details?program=harbor at intermediate scroll — Demo portals in footer
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/program-details?program=harbor");
+  const demoPortalsLink = page.locator("footer").getByRole("link", { name: "Demo portals" });
+  await expect(demoPortalsLink).toBeVisible();
+  const supportBox1280 = await page.getByRole("button", { name: "Support", exact: true }).boundingBox();
+  const demoBoxInitial = await demoPortalsLink.boundingBox();
+  if (supportBox1280 && demoBoxInitial) {
+    await page.evaluate((delta) => window.scrollBy(0, delta), demoBoxInitial.y - supportBox1280.y);
+  }
+  await assertUnobscuredAndClickable(demoPortalsLink, "1280x800 harbor details Demo portals");
+  await page.screenshot({ path: testInfo.outputPath("desktop-1280-footer.png") });
+  await demoPortalsLink.click();
+  await expect(page).toHaveURL(/\/demo-portals/);
 });
