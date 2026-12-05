@@ -9,12 +9,15 @@ import {
   accountPresets,
   authProviders,
 } from "@/features/accounts/config";
+import { ReturnKeyIssuer } from "@/features/accounts/return-key-views";
 import { requireSandboxAccount } from "@/features/accounts/session";
+import { accountStore } from "@/features/accounts/store";
 
 export const dynamic = "force-dynamic";
 
 const noticeMessages: Record<string, string> = {
   "signed-in": "Fresh sandbox account session started on the server.",
+  returned: "Returned to your existing sandbox account with a fresh server session.",
   "email-verified": "Sample email verification recorded on the server.",
   "email-already-verified": "Sample email was already verified on the server (no duplicate action needed).",
   "phone-verified": "Sample phone verification recorded on the server.",
@@ -36,6 +39,7 @@ export default async function AccountPage({
   const preset = accountPresets[account.presetId];
   const progress = accountOnboardingPercent(account);
   const expiresIso = new Date(session.expiresAt * 1000).toISOString();
+  const hasActiveReturnKey = accountStore().hasActiveReturnKey(account.id);
 
   return (
     <div className="container narrow page stack">
@@ -137,6 +141,8 @@ export default async function AccountPage({
           <Link href="/verify-phone">Open guided phone step</Link>
         </div>
       </section>
+
+      <ReturnKeyIssuer sessionId={session.sessionId} hasActiveKey={hasActiveReturnKey} />
 
       <section className="card stack">
         <div className="split">

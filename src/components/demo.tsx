@@ -42,12 +42,12 @@ export function AuthDemo({register}: {register:boolean}) {
   return <section className="card stack">
     {!cleared ? <>
       <h2>Simulated security check</h2>
-      <p>Try the sandbox checkpoint to start a fresh sample account. Returning to a previous account is deferred.</p>
+      <p>Try the sandbox checkpoint to start a fresh sample account. To return to an existing sample account instead, use a single-use sandbox return key on Sign in (key loss recovery is deferred).</p>
       <button className="button" type="button" disabled={!hydrated} onClick={() => setCleared(true)}>Continue past demo check</button>
     </> : <>
       <h2>{register ? "Create a fresh sample account" : "Start a fresh demo account"}</h2>
       <p className="field-hint">
-        Clearly labelled synthetic presets only. Each enrolment starts a fresh sample account with its own server-generated account ID, even if you pick the same preset again. Returning to a previous account is deferred, and reusing a preset or account ID never grants access to an existing account.
+        Clearly labelled synthetic presets only. Each enrolment starts a fresh sample account with its own server-generated account ID, even if you pick the same preset again. Reusing a synthetic preset or account ID never grants access to an existing account; returning requires a single-use sandbox return key on Sign in, and key loss recovery is deferred.
       </p>
       <div className="draft-field">
         <label htmlFor="synthetic-account-preset">Synthetic account preset</label>

@@ -4,9 +4,12 @@ import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   accountPresets,
+  accountReturnKeyLifetime,
   accountSessionLifetime,
   isAccountPreset,
   isAuthProvider,
+  isReturnKeyFormat,
+  normalizeReturnKey,
   type AccountPresetId,
   type AuthProviderId,
   type SandboxAccount,
@@ -23,6 +26,7 @@ export const isSessionUuid = (value: unknown): value is string =>
 export type AccountStoreOptions = {
   nowSeconds?: () => number;
   sessionTtlSeconds?: number;
+  returnKeyTtlSeconds?: number;
 };
 
 export type ResolvedAccountSession = {
@@ -48,11 +52,30 @@ export type RevokeOutcome =
   | "invalid"
   | "conflict";
 
+export type IssueReturnKeyOutcome =
+  | { ok: true; returnKey: string; expiresAt: number }
+  | { ok: false; reason: "session" | "invalid" | "conflict" };
+
+export type ConsumeReturnKeyOutcome =
+  | {
+      ok: true;
+      token: string;
+      account: SandboxAccount;
+      session: { sessionId: string; createdAt: string; expiresAt: number };
+    }
+  | { ok: false };
+
+function generateReturnKey(): string {
+  const hex = randomBytes(16).toString("hex").toUpperCase();
+  return `HBRK-${hex.slice(0, 8)}-${hex.slice(8, 16)}-${hex.slice(16, 24)}-${hex.slice(24, 32)}`;
+}
+
 export function openAccountStore(filename: string, options: AccountStoreOptions = {}) {
   if (filename !== ":memory:") mkdirSync(dirname(resolve(filename)), { recursive: true });
   const db = new DatabaseSync(filename);
   const nowSeconds = options.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
   const defaultTtl = options.sessionTtlSeconds ?? accountSessionLifetime;
+  const defaultReturnKeyTtl = options.returnKeyTtlSeconds ?? accountReturnKeyLifetime;
 
   db.exec(`
     PRAGMA busy_timeout = 5000;
@@ -77,6 +100,16 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
       account_id TEXT NOT NULL,
       created_at TEXT NOT NULL,
       expires_at INTEGER NOT NULL,
+      revoked_at TEXT,
+      FOREIGN KEY (account_id) REFERENCES sandbox_accounts (id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS account_return_keys (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      key_hash TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      consumed_at TEXT,
       revoked_at TEXT,
       FOREIGN KEY (account_id) REFERENCES sandbox_accounts (id) ON DELETE CASCADE
     );
@@ -112,9 +145,8 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     };
   }
 
-  function resolveSession(token: unknown): ResolvedAccountSession | undefined {
+  function resolveSession(token: unknown, atSeconds = nowSeconds()): ResolvedAccountSession | undefined {
     if (!isHexToken(token)) return undefined;
-    const now = nowSeconds();
     const row = db
       .prepare(
         `
@@ -128,7 +160,7 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
         WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?
       `
       )
-      .get(digest(token), now) as
+      .get(digest(token), atSeconds) as
       | {
           id: string;
           preset_id: string;
@@ -169,6 +201,7 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     const expiresAt = now + ttlSeconds;
 
     db.prepare("DELETE FROM account_sessions WHERE expires_at <= ?").run(now);
+    db.prepare("DELETE FROM account_return_keys WHERE expires_at <= ?").run(now);
 
     db.prepare(
       `
@@ -226,6 +259,156 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     ).run(digest(token), sessionId, accountId, nowIso, expiresAt);
 
     return { token, sessionId, expiresAt };
+  }
+
+  function issueReturnKey(
+    token: unknown,
+    expectedSessionId: unknown,
+    ttlSeconds = defaultReturnKeyTtl
+  ): IssueReturnKeyOutcome {
+    if (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0) {
+      return { ok: false, reason: "invalid" };
+    }
+
+    let rawKey = "";
+    let expiresAt = 0;
+
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const now = nowSeconds();
+      const resolved = resolveSession(token, now);
+      if (!resolved) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "session" };
+      }
+      if (!isSessionUuid(expectedSessionId)) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "invalid" };
+      }
+      if (expectedSessionId !== resolved.session.sessionId) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "conflict" };
+      }
+
+      const nowIso = new Date(now * 1000).toISOString();
+      rawKey = generateReturnKey();
+      expiresAt = now + ttlSeconds;
+
+      db.prepare(
+        `
+        UPDATE account_return_keys
+        SET revoked_at = ?
+        WHERE account_id = ? AND consumed_at IS NULL AND revoked_at IS NULL
+      `
+      ).run(nowIso, resolved.account.id);
+
+      db.prepare(
+        `
+        INSERT INTO account_return_keys (
+          id, account_id, key_hash, created_at, expires_at, consumed_at, revoked_at
+        ) VALUES (?, ?, ?, ?, ?, NULL, NULL)
+      `
+      ).run(randomUUID(), resolved.account.id, digest(rawKey), nowIso, expiresAt);
+
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+
+    return { ok: true, returnKey: rawKey, expiresAt };
+  }
+
+  function hasActiveReturnKey(accountId: string): boolean {
+    const now = nowSeconds();
+    const row = db
+      .prepare(
+        `
+        SELECT 1 AS active
+        FROM account_return_keys
+        WHERE account_id = ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+        LIMIT 1
+      `
+      )
+      .get(accountId, now) as { active: number } | undefined;
+    return Boolean(row?.active);
+  }
+
+  function consumeReturnKey(
+    rawKey: unknown,
+    ttlSeconds = defaultTtl
+  ): ConsumeReturnKeyOutcome {
+    if (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0) return { ok: false };
+    const normalized = normalizeReturnKey(rawKey);
+    if (!isReturnKeyFormat(normalized)) return { ok: false };
+
+    const keyHash = digest(normalized);
+
+    db.exec("BEGIN IMMEDIATE");
+    let token = "";
+    let resolved: ResolvedAccountSession | undefined;
+    try {
+      const now = nowSeconds();
+      const nowIso = new Date(now * 1000).toISOString();
+      const keyRow = db
+        .prepare(
+          `
+          SELECT id, account_id
+          FROM account_return_keys
+          WHERE key_hash = ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+        `
+        )
+        .get(keyHash, now) as { id: string; account_id: string } | undefined;
+
+      if (!keyRow) {
+        db.exec("ROLLBACK");
+        return { ok: false };
+      }
+
+      const consumed = db
+        .prepare(
+          `
+          UPDATE account_return_keys
+          SET consumed_at = ?
+          WHERE id = ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+        `
+        )
+        .run(nowIso, keyRow.id, now);
+
+      if (consumed.changes !== 1) {
+        db.exec("ROLLBACK");
+        return { ok: false };
+      }
+
+      token = randomBytes(32).toString("hex");
+      const sessionId = randomUUID();
+      const expiresAt = now + ttlSeconds;
+      db.prepare(
+        `
+        INSERT INTO account_sessions (
+          token_hash, session_id, account_id, created_at, expires_at, revoked_at
+        ) VALUES (?, ?, ?, ?, ?, NULL)
+      `
+      ).run(digest(token), sessionId, keyRow.account_id, nowIso, expiresAt);
+
+      resolved = resolveSession(token, now);
+      if (!resolved) {
+        db.exec("ROLLBACK");
+        return { ok: false };
+      }
+
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+
+    return {
+      ok: true,
+      token,
+      account: resolved.account,
+      session: resolved.session,
+    };
   }
 
   function confirmEmail(token: unknown, expectedSessionId: unknown): VerificationOutcome {
@@ -350,6 +533,9 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     enroll,
     startSessionForAccount,
     resolveSession,
+    issueReturnKey,
+    hasActiveReturnKey,
+    consumeReturnKey,
     confirmEmail,
     confirmPhone,
     listSessions,

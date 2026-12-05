@@ -1,11 +1,15 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import {
   accountOnboardingPercent,
   isAccountPreset,
   isAuthProvider,
+  isReturnKeyFormat,
+  normalizeReturnKey,
 } from "../../src/features/accounts/config";
 import { openAccountStore } from "../../src/features/accounts/store";
 import { openDraftStore } from "../../src/features/drafts/store";
@@ -165,6 +169,205 @@ describe("sandbox account onboarding, verification, and sessions", () => {
     } finally {
       accounts.close();
       drafts.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("issues digest-only single-use return keys, enforces session bindings, and restores the original account", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-return-keys-"));
+    const dbPath = join(dir, "accounts.sqlite");
+    let now = 1_800_100_000;
+    const store = openAccountStore(dbPath, {
+      nowSeconds: () => now,
+      sessionTtlSeconds: 3600,
+      returnKeyTtlSeconds: 7200,
+    });
+
+    try {
+      expect(normalizeReturnKey("  hbrk-1234abcd-2345bcde-3456cdef-4567890a  ")).toBe(
+        "HBRK-1234ABCD-2345BCDE-3456CDEF-4567890A"
+      );
+      expect(isReturnKeyFormat("HBRK-1234ABCD-2345BCDE-3456CDEF-4567890A")).toBe(true);
+      expect(isReturnKeyFormat("acct-1234")).toBe(false);
+
+      const original = store.enroll("avery-morgan", "google");
+      expect(store.confirmEmail(original.token, original.session.sessionId)).toMatchObject({
+        ok: true,
+        alreadyVerified: false,
+      });
+      expect(store.confirmPhone(original.token, original.session.sessionId)).toMatchObject({
+        ok: true,
+        alreadyVerified: false,
+      });
+
+      // Issuing a valid key succeeds and stores ONLY the SHA-256 digest of the return key
+      const firstIssued = store.issueReturnKey(original.token, original.session.sessionId);
+      expect(firstIssued.ok).toBe(true);
+      if (!firstIssued.ok) throw new Error("Expected first return key to be issued");
+      expect(isReturnKeyFormat(firstIssued.returnKey)).toBe(true);
+      expect(firstIssued.expiresAt).toBe(now + 7200);
+      expect(store.hasActiveReturnKey(original.account.id)).toBe(true);
+
+      // Rejected issuances (malformed binding, stale binding, invalid token) must leave existing active key intact
+      expect(store.issueReturnKey(original.token, "not-a-uuid")).toEqual({
+        ok: false,
+        reason: "invalid",
+      });
+      expect(store.issueReturnKey(original.token, original.account.id.replace("acct-", ""))).toEqual({
+        ok: false,
+        reason: "conflict",
+      });
+      expect(store.issueReturnKey("invalid-token", original.session.sessionId)).toEqual({
+        ok: false,
+        reason: "session",
+      });
+      expect(store.hasActiveReturnKey(original.account.id)).toBe(true);
+
+      // Verify SQLite stores ONLY the SHA-256 digest of the return key
+      const rawDb = new DatabaseSync(dbPath, { readOnly: true });
+      try {
+        const expectedHash = createHash("sha256").update(firstIssued.returnKey).digest("hex");
+        const rows = rawDb
+          .prepare("SELECT key_hash, account_id, consumed_at, revoked_at FROM account_return_keys")
+          .all() as Array<{
+          key_hash: string;
+          account_id: string;
+          consumed_at: string | null;
+          revoked_at: string | null;
+        }>;
+        expect(rows).toHaveLength(1);
+        expect(rows[0]?.key_hash).toBe(expectedHash);
+        expect(rows[0]?.account_id).toBe(original.account.id);
+        expect(rows[0]?.consumed_at).toBeNull();
+        expect(rows[0]?.revoked_at).toBeNull();
+        expect(JSON.stringify(rows)).not.toContain(firstIssued.returnKey);
+      } finally {
+        rawDb.close();
+      }
+
+      // Issuing a replacement key revokes the prior unused key
+      const replacement = store.issueReturnKey(original.token, original.session.sessionId);
+      expect(replacement.ok).toBe(true);
+      if (!replacement.ok) throw new Error("Expected replacement return key");
+      expect(replacement.returnKey).not.toBe(firstIssued.returnKey);
+      expect(store.consumeReturnKey(firstIssued.returnKey)).toEqual({ ok: false });
+
+      // Public account IDs or invalid strings never grant access
+      expect(store.consumeReturnKey(original.account.id)).toEqual({ ok: false });
+      expect(store.consumeReturnKey("HBRK-00000000-00000000-00000000-00000000")).toEqual({
+        ok: false,
+      });
+
+      // Sign out and confirm same preset enrolment creates a separate account without invalidating the key
+      expect(store.signOut(original.token, original.session.sessionId)).toBe("signed-out");
+      const separate = store.enroll("avery-morgan", "google");
+      expect(separate.account.id).not.toBe(original.account.id);
+      expect(separate.account.emailVerified).toBe(false);
+
+      // Rejected issuance with revoked original token or separate account's wrong session binding still keeps replacement key active
+      expect(store.issueReturnKey(original.token, original.session.sessionId)).toEqual({
+        ok: false,
+        reason: "session",
+      });
+      expect(store.hasActiveReturnKey(original.account.id)).toBe(true);
+
+      // Returning with the valid replacement key creates a fresh session for the original account
+      const returned = store.consumeReturnKey(`  ${replacement.returnKey.toLowerCase()}  `);
+      expect(returned.ok).toBe(true);
+      if (!returned.ok) throw new Error("Expected return key consumption to succeed");
+      expect(returned.account.id).toBe(original.account.id);
+      expect(returned.account.emailVerified).toBe(true);
+      expect(returned.account.phoneVerified).toBe(true);
+      expect(returned.session.sessionId).not.toBe(original.session.sessionId);
+      expect(returned.token).not.toBe(original.token);
+      expect(store.hasActiveReturnKey(original.account.id)).toBe(false);
+
+      // Single-use enforcement: reusing the consumed key fails
+      expect(store.consumeReturnKey(replacement.returnKey)).toEqual({ ok: false });
+
+      // Exact expiry boundary regression: valid at expiresAt - 1, expired at expiresAt
+      const justBeforeExpiryKey = store.issueReturnKey(returned.token, returned.session.sessionId);
+      expect(justBeforeExpiryKey.ok).toBe(true);
+      if (!justBeforeExpiryKey.ok) throw new Error("Expected key for expiry-1 boundary test");
+      now = justBeforeExpiryKey.expiresAt - 1;
+      expect(store.hasActiveReturnKey(original.account.id)).toBe(true);
+      const consumedAtMinusOne = store.consumeReturnKey(justBeforeExpiryKey.returnKey);
+      expect(consumedAtMinusOne.ok).toBe(true);
+      if (!consumedAtMinusOne.ok) throw new Error("Expected key to remain valid at expiresAt - 1");
+
+      const exactBoundaryKey = store.issueReturnKey(
+        consumedAtMinusOne.token,
+        consumedAtMinusOne.session.sessionId
+      );
+      expect(exactBoundaryKey.ok).toBe(true);
+      if (!exactBoundaryKey.ok) throw new Error("Expected key for exact expiry boundary test");
+      now = exactBoundaryKey.expiresAt;
+      expect(store.hasActiveReturnKey(original.account.id)).toBe(false);
+      expect(store.consumeReturnKey(exactBoundaryKey.returnKey)).toEqual({ ok: false });
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("evaluates session binding on issuance and key expiration on return inside the SQLite write lock", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-return-lock-"));
+    const dbPath = join(dir, "accounts.sqlite");
+    const now = 1_800_200_000;
+    const probeDb = new DatabaseSync(dbPath, { timeout: 0 });
+    let recordLockStatus = false;
+    const lockObservations: boolean[] = [];
+
+    const store = openAccountStore(dbPath, {
+      nowSeconds: () => {
+        if (recordLockStatus) {
+          try {
+            probeDb.exec("BEGIN IMMEDIATE");
+            probeDb.exec("ROLLBACK");
+            lockObservations.push(false);
+          } catch {
+            lockObservations.push(true);
+          }
+        }
+        return now;
+      },
+      sessionTtlSeconds: 3600,
+      returnKeyTtlSeconds: 600,
+    });
+
+    try {
+      const enrolled = store.enroll("avery-morgan", "google");
+
+      // Issuance resolves session & verifies binding strictly inside BEGIN IMMEDIATE
+      recordLockStatus = true;
+      const issued = store.issueReturnKey(enrolled.token, enrolled.session.sessionId);
+      recordLockStatus = false;
+      expect(issued.ok).toBe(true);
+      if (!issued.ok) throw new Error("Expected issued key");
+      expect(lockObservations).toEqual([true]);
+
+      // Rejected issuance due to mismatched binding inside lock leaves valid key active and unconsumed
+      lockObservations.length = 0;
+      recordLockStatus = true;
+      const rejected = store.issueReturnKey(enrolled.token, enrolled.account.id.replace("acct-", ""));
+      recordLockStatus = false;
+      expect(rejected).toEqual({ ok: false, reason: "conflict" });
+      expect(lockObservations).toEqual([true]);
+      expect(store.hasActiveReturnKey(enrolled.account.id)).toBe(true);
+
+      // Sign out and confirm return-key expiration is evaluated strictly inside BEGIN IMMEDIATE
+      expect(store.signOut(enrolled.token, enrolled.session.sessionId)).toBe("signed-out");
+      lockObservations.length = 0;
+      recordLockStatus = true;
+      const returned = store.consumeReturnKey(issued.returnKey);
+      recordLockStatus = false;
+      expect(returned.ok).toBe(true);
+      if (!returned.ok) throw new Error("Expected return consumption inside lock");
+      expect(lockObservations).toEqual([true]);
+      expect(returned.account.id).toBe(enrolled.account.id);
+    } finally {
+      probeDb.close();
+      store.close();
       rmSync(dir, { recursive: true, force: true });
     }
   });

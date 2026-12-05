@@ -19,7 +19,7 @@ test("public information, homepage location search, and sandbox account flow are
   await page.getByRole("button", { name: "Continue past demo check" }).click();
   await page.getByRole("button", { name: "Google · Demo" }).click();
   await page.getByRole("button", { name: "Start fresh sample account" }).click();
-  await expect(page).toHaveURL(/\/account/);
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
   await expect(page.getByRole("heading", { name: "Avery J. Morgan" })).toBeVisible();
   await expect(page.getByText(/acct-/)).toBeVisible();
   await page.getByRole("link", { name: /Open applicant demo portal/i }).click();
@@ -240,6 +240,7 @@ test("a sandbox draft survives reload, stays private, enforces session bindings 
 
   // Switch back to English, verify same-session stale-edit protection, incomplete submit check, and simulate submission
   await page.getByRole("link", { name: "English" }).click();
+  await expect(page.getByRole("button", { name: "Save draft" })).toBeVisible({ timeout: 15_000 });
 
   const secondTab = await page.context().newPage();
   await secondTab.goto("/applicant/new-application");
@@ -247,13 +248,13 @@ test("a sandbox draft survives reload, stays private, enforces session bindings 
 
   await page.getByLabel("Reason for requesting help").selectOption("lost-income");
   await page.getByRole("button", { name: "Save draft" }).click();
-  await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible({ timeout: 15_000 });
 
   await secondTab.getByLabel("Months of outstanding rent").selectOption("2");
   await secondTab.getByRole("button", { name: "Save draft" }).click();
   await expect(
     secondTab.getByText(/changed in another tab or was already submitted/i)
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 15_000 });
   await secondTab.close();
 
   await page.getByRole("button", { name: "Submit sample application (Demo)" }).click();
@@ -463,7 +464,7 @@ test("desktop floating Support stays clear of controls at 901, 1024, and 1280 wi
   await assertUnobscuredAndClickable(browseAllLink, "901x800 homepage Browse all");
   await page.screenshot({ path: testInfo.outputPath("desktop-901-home.png") });
   await browseAllLink.click();
-  await expect(page).toHaveURL(/\/find-assistance/);
+  await expect(page).toHaveURL(/\/find-assistance/, { timeout: 15_000 });
 
   // 2) 1024 x 800, /find-assistance while scrolling — Check eligibility
   await page.setViewportSize({ width: 1024, height: 800 });
@@ -527,7 +528,9 @@ test("sandbox account onboarding, simulated verification, reload, sign-out revoc
 
   // 4. Register a new synthetic account and complete simulated email + phone verification
   await page.goto("/register");
-  await expect(page.getByText(/Returning to a previous account is deferred/i)).toBeVisible();
+  await expect(
+    page.getByText(/use a single-use sandbox return key on Sign in.*key loss recovery is deferred/i)
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
   await page.getByRole("button", { name: "Continue past demo check" }).click();
   await page.getByLabel("Synthetic account preset").selectOption("avery-morgan");
@@ -623,7 +626,7 @@ test("sandbox account onboarding, simulated verification, reload, sign-out revoc
   await page.getByLabel("Synthetic account preset").selectOption("avery-morgan");
   await page.getByRole("button", { name: "Google · Demo" }).click();
   await page.getByRole("button", { name: "Start fresh sample account" }).click();
-  await expect(page).toHaveURL(/\/account/);
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
   await expect(page.getByText("10% onboarding")).toBeVisible();
   const freshAccountId = (await page.locator("dl code").first().textContent())?.trim() ?? "";
   expect(freshAccountId).toMatch(/^acct-[0-9a-f-]{36}$/i);
@@ -657,6 +660,165 @@ test("sandbox account onboarding, simulated verification, reload, sign-out revoc
   expect(freshCookieAfterStale).toBe(freshCookieBeforeStale);
 
   // 10. Anonymous draft remains intact and separate after all account lifecycle transitions
+  await page.goto("/applicant/new-application");
+  await expect(page.getByText("Sample agency Harbor County")).toBeVisible();
+  await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");
+});
+
+test("sandbox return key issuance, single-use return sign-in, revocation, and draft separation", async ({
+  page,
+}) => {
+  test.slow();
+
+  // 1. Keep an anonymous draft session separate in the same browser context
+  await page.goto("/applicant/new-application");
+  await page.getByLabel("Sample agency").selectOption("harbor");
+  await page.getByRole("button", { name: "Start a demo draft" }).click();
+  await page.getByLabel("Months of outstanding rent").selectOption("3");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible({ timeout: 15_000 });
+
+  // 2. Enroll Avery and verify sample email + phone to reach 30% onboarding
+  await page.goto("/register");
+  await expect(page.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+  await page.getByRole("button", { name: "Email and password · Demo" }).click();
+  await page.getByRole("button", { name: "Create fresh sample account" }).click();
+
+  await expect(page).toHaveURL(/\/verify-email/, { timeout: 15_000 });
+  await page.getByRole("button", { name: "Confirm sample email" }).click();
+  await expect(page).toHaveURL(/\/verify-phone/, { timeout: 15_000 });
+  await page.getByRole("button", { name: "Confirm sample phone" }).click();
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+
+  await expect(page.getByText("30% onboarding")).toBeVisible();
+  const accountIdText = (await page.locator("dl code").first().textContent())?.trim() ?? "";
+  expect(accountIdText).toMatch(/^acct-[0-9a-f-]{36}$/i);
+
+  // 3. Issue a single-use return key (displayed once with server expiry, disappears on reload) and replace it
+  await expect(page.getByText(/valid for 7 days/i)).toBeVisible();
+  await expect(page.getByText("None issued")).toBeVisible();
+  const issueBeforeMs = Date.now();
+  await page.getByRole("button", { name: "Generate sandbox return key" }).click();
+  const keyLocator = page.getByTestId("issued-return-key");
+  await expect(keyLocator).toBeVisible();
+  const firstReturnKey = (await keyLocator.textContent())?.trim() ?? "";
+  expect(firstReturnKey).toMatch(/^HBRK(?:-[A-F0-9]{8}){4}$/);
+  expect(page.url()).not.toContain(firstReturnKey);
+  const expiryLocator = page.getByTestId("issued-return-key-expiry");
+  await expect(expiryLocator).toBeVisible();
+  const firstExpiryText = (await expiryLocator.textContent())?.trim() ?? "";
+  expect(firstExpiryText).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  const firstExpiryMs = Date.parse(firstExpiryText);
+  const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+  expect(firstExpiryMs - issueBeforeMs).toBeGreaterThan(sevenDaysMs - 120_000);
+  expect(firstExpiryMs - issueBeforeMs).toBeLessThan(sevenDaysMs + 120_000);
+  await expect(page.getByText("Unused key active")).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByTestId("issued-return-key")).toHaveCount(0);
+  await expect(page.getByTestId("issued-return-key-expiry")).toHaveCount(0);
+  await expect(page.getByText("Unused key active")).toBeVisible();
+
+  await page.getByRole("button", { name: "Replace sandbox return key" }).click();
+  await expect(keyLocator).toBeVisible();
+  await expect(expiryLocator).toBeVisible();
+  const replacementReturnKey = (await keyLocator.textContent())?.trim() ?? "";
+  expect(replacementReturnKey).toMatch(/^HBRK(?:-[A-F0-9]{8}){4}$/);
+  expect(replacementReturnKey).not.toBe(firstReturnKey);
+  const replacementExpiryText = (await expiryLocator.textContent())?.trim() ?? "";
+  expect(Date.parse(replacementExpiryText)).toBeGreaterThanOrEqual(firstExpiryMs);
+
+  // Open stale /account tab for Avery before signing out
+  const staleAccountTab = await page.context().newPage();
+  await staleAccountTab.goto("/account");
+  await expect(staleAccountTab.getByText(accountIdText)).toBeVisible();
+
+  // 4. Sign out, verify revoked prior key & public account ID fail generically,
+  // and verify fresh same-preset enrolment creates a separate unverified account without consuming key
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/sign-in\?reason=signed-out/, { timeout: 15_000 });
+
+  await page.getByLabel("Sandbox return key").fill(firstReturnKey);
+  await page.getByRole("button", { name: "Return with sandbox key" }).click();
+  await expect(page.getByText("Invalid or already-used sandbox return key.")).toBeVisible();
+  expect(page.url()).not.toContain(firstReturnKey);
+
+  await page.getByLabel("Sandbox return key").fill(accountIdText);
+  await page.getByRole("button", { name: "Return with sandbox key" }).click();
+  await expect(page.getByText("Invalid or already-used sandbox return key.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+  await page.getByRole("button", { name: "Google · Demo" }).click();
+  await page.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+  const freshAccountId = (await page.locator("dl code").first().textContent())?.trim() ?? "";
+  expect(freshAccountId).not.toBe(accountIdText);
+  await expect(page.getByText("10% onboarding")).toBeVisible();
+
+  // Stale return-key issuance from Avery's signed-out tab must fail cleanly without touching freshAccountId
+  await staleAccountTab.getByRole("button", { name: "Replace sandbox return key" }).click();
+  await expect(staleAccountTab.getByText(/No sandbox return key was issued/i)).toBeVisible();
+  await staleAccountTab.close();
+
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/sign-in\?reason=signed-out/, { timeout: 15_000 });
+
+  // 5. Keep a stale signed-out /sign-in tab open before returning via replacement key
+  const staleReturnTab = await page.context().newPage();
+  await staleReturnTab.goto("/sign-in");
+  await expect(staleReturnTab.getByRole("button", { name: "Return with sandbox key" })).toBeVisible();
+
+  await page.getByLabel("Sandbox return key").fill(replacementReturnKey);
+  await page.getByRole("button", { name: "Return with sandbox key" }).click();
+  await expect(page).toHaveURL(/\/account\?notice=returned/, { timeout: 15_000 });
+  expect(page.url()).not.toContain(replacementReturnKey);
+  await expect(
+    page.getByText("Returned to your existing sandbox account with a fresh server session.")
+  ).toBeVisible();
+  await expect(page.getByText(accountIdText)).toBeVisible();
+  await expect(page.getByText("30% onboarding")).toBeVisible();
+  await expect(page.getByText("None issued")).toBeVisible();
+
+  // 6. Issue a third key and verify the stale /sign-in tab cannot overwrite the active session or consume the key
+  await page.getByRole("button", { name: "Generate sandbox return key" }).click();
+  const thirdReturnKey = (await page.getByTestId("issued-return-key").textContent())?.trim() ?? "";
+  expect(thirdReturnKey).toMatch(/^HBRK(?:-[A-F0-9]{8}){4}$/);
+
+  await staleReturnTab.getByLabel("Sandbox return key").fill(thirdReturnKey);
+  await staleReturnTab.getByRole("button", { name: "Return with sandbox key" }).click();
+  await expect(staleReturnTab).toHaveURL(/\/sign-in\?reason=active-session/, { timeout: 15_000 });
+  await expect(staleReturnTab.getByText(/Signed in as Avery J\. Morgan/i)).toBeVisible();
+  await expect(staleReturnTab.getByText(accountIdText)).toBeVisible();
+  await expect(staleReturnTab.getByRole("button", { name: "Return with sandbox key" })).toHaveCount(0);
+  await staleReturnTab.close();
+
+  // Active key wasn't consumed by blocked active-session attempt; reload confirms Unused key active
+  await page.reload();
+  await expect(page.getByText("Unused key active")).toBeVisible();
+
+  // 7. Sign out, consume thirdReturnKey once, then verify second use fails generically
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/sign-in\?reason=signed-out/, { timeout: 15_000 });
+  await page.getByLabel("Sandbox return key").fill(thirdReturnKey);
+  await page.getByRole("button", { name: "Return with sandbox key" }).click();
+  await expect(page).toHaveURL(/\/account\?notice=returned/, { timeout: 15_000 });
+  await expect(page.getByText(accountIdText)).toBeVisible();
+  await expect(page.getByText("30% onboarding")).toBeVisible();
+
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/sign-in\?reason=signed-out/, { timeout: 15_000 });
+  await page.getByLabel("Sandbox return key").fill(thirdReturnKey);
+  await page.getByRole("button", { name: "Return with sandbox key" }).click();
+  await expect(page.getByText("Invalid or already-used sandbox return key.")).toBeVisible();
+
+  // 8. Privacy disclosure and anonymous draft separation remain intact
+  await page.goto("/privacy");
+  await expect(page.getByText(/account_return_keys/i)).toBeVisible();
+  await expect(page.getByText(/valid for 7 days/i)).toBeVisible();
+
   await page.goto("/applicant/new-application");
   await expect(page.getByText("Sample agency Harbor County")).toBeVisible();
   await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");

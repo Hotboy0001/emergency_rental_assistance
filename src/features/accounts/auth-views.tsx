@@ -9,6 +9,7 @@ import {
   signOutAccount,
 } from "./actions";
 import { accountCookie, accountPresets } from "./config";
+import { ReturnKeySignIn } from "./return-key-views";
 import { getCurrentSandboxAccount, requireSandboxAccount } from "./session";
 import { accountStore } from "./store";
 
@@ -16,7 +17,7 @@ const reasonMessages: Record<string, string> = {
   "signin-required": "Sign in required. Your sandbox account session is missing, expired, or signed out.",
   "signed-out": "You have signed out and your server-side sandbox account session was revoked.",
   "active-session":
-    "An active sandbox account session is already signed in. Open your account page or sign out before starting a fresh sample account.",
+    "An active sandbox account session is already signed in. Open your account page or sign out before starting a fresh sample account or using a return key.",
   invalid: "Select a valid synthetic preset and demo provider.",
 };
 
@@ -74,7 +75,7 @@ export async function AccountAuthView({
               Account ID: <code>{current.account.id}</code>
             </p>
             <p className="field-hint">
-              Your current sandbox session is active. Starting a fresh sample account will not replace this session while signed in; sign out first to enrol a new account.
+              Your current sandbox session is active. Starting a fresh sample account or submitting a return key will not replace this session while signed in; sign out first to enrol a new account or return with a key.
             </p>
             <div className="actions">
               <Action href="/account">Open protected account page</Action>
@@ -88,7 +89,10 @@ export async function AccountAuthView({
             </div>
           </section>
         ) : (
-          <AuthDemo register={page === "register"} />
+          <div className="stack">
+            <AuthDemo register={page === "register"} />
+            {page === "sign-in" && <ReturnKeySignIn />}
+          </div>
         )}
       </div>
     );

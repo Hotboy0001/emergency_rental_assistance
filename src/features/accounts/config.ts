@@ -1,5 +1,14 @@
 export const accountCookie = "hb_account_session";
 export const accountSessionLifetime = 60 * 60 * 24; // 24 hours
+export const accountReturnKeyLifetime = 60 * 60 * 24 * 7; // 7 days
+
+export function normalizeReturnKey(value: unknown): string {
+  return typeof value === "string" ? value.trim().toUpperCase() : "";
+}
+
+export function isReturnKeyFormat(value: string): boolean {
+  return /^HBRK(?:-[A-F0-9]{8}){4}$/.test(value);
+}
 
 export const accountPresets = {
   "avery-morgan": {

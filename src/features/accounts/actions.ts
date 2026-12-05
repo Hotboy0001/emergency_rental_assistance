@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import {
@@ -62,6 +63,71 @@ export async function enrollSandboxAccount(formData: FormData) {
     redirect("/verify-email?notice=enrolled");
   }
   redirect("/account?notice=signed-in");
+}
+
+export type ReturnKeyIssueState =
+  | { status: "idle" }
+  | { status: "issued"; returnKey: string; expiresAt: number }
+  | { status: "stale" };
+
+export async function issueSandboxReturnKey(
+  _prevState: ReturnKeyIssueState,
+  formData: FormData
+): Promise<ReturnKeyIssueState> {
+  const jar = await cookies();
+  const token = jar.get(accountCookie)?.value ?? "";
+  const expectedSessionId = formData.get("sessionId");
+
+  const outcome = accountStore().issueReturnKey(token, expectedSessionId);
+  if (!outcome.ok) {
+    if (outcome.reason === "session") {
+      jar.delete(accountCookie);
+      redirect("/sign-in?reason=signin-required");
+    }
+    return { status: "stale" };
+  }
+
+  revalidatePath("/account");
+  return {
+    status: "issued",
+    returnKey: outcome.returnKey,
+    expiresAt: outcome.expiresAt,
+  };
+}
+
+export type ReturnKeySignInState =
+  | { status: "idle" }
+  | { status: "error"; message: string };
+
+export async function returnWithSandboxKey(
+  _prevState: ReturnKeySignInState,
+  formData: FormData
+): Promise<ReturnKeySignInState> {
+  const jar = await cookies();
+  const existingToken = jar.get(accountCookie)?.value;
+
+  // Never replace an active session or consume a return key when already signed in.
+  if (existingToken && accountStore().resolveSession(existingToken)) {
+    redirect("/sign-in?reason=active-session");
+  }
+
+  const outcome = accountStore().consumeReturnKey(formData.get("returnKey"));
+  if (!outcome.ok) {
+    return {
+      status: "error",
+      message: "Invalid or already-used sandbox return key.",
+    };
+  }
+
+  jar.set(accountCookie, outcome.token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: accountSessionLifetime,
+  });
+
+  redirect("/account?notice=returned");
 }
 
 export async function confirmSampleEmail(formData: FormData) {

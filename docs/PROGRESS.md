@@ -2,9 +2,51 @@
 
 ## Checkout and active phase
 
-On December 2, 2026, branch `master` remained at baseline `50bdbb2` with the preserved Phase 2 working-tree changes and the new Phase 3A sandbox account onboarding and session implementation in tracked and untracked working-tree files. [Handover](HANDOVER.md)
+On December 5, 2026, local `master` holds two owner-authorized Git checkpoints ahead of baseline `50bdbb2`:
 
-## Implemented in Phase 3A (working tree)
+- `19e3ee9`: **Complete Phase 2 discovery, screening, drafts, and layout fixes** (33 files, standalone build/lint/typecheck/tests verified before checkpoint).
+- `c26eebc`: **Implement Phase 3A sandbox accounts and session lifecycle** (14 files, preserving the Phase 3A onboarding and lifecycle fixes before Phase 3B).
+
+The local checkpoint following `c26eebc` implements **Phase 3B — Returning sandbox sign-in**. No commits were pushed. [Handover](HANDOVER.md)
+
+## Implemented in Phase 3B
+
+- **Digest-only single-use return keys (`src/features/accounts/config.ts`, `src/features/accounts/store.ts`)**: Added `account_return_keys` in SQLite storing only the SHA-256 `key_hash`, issuance/expiry (`7d` default via `accountReturnKeyLifetime`), consumption, and revocation metadata alongside `generateReturnKey()`, `issueReturnKey()`, `hasActiveReturnKey()`, and `consumeReturnKey()`. Issuing a replacement key atomically revokes prior unused keys for that account and enforces the active `sessionId` binding; consuming a key atomically validates hash/expiry/unused state, marks `consumed_at`, and starts a fresh revocable `account_sessions` row without exposing raw keys in SQLite or URLs.
+- **Explicit separation of fresh enrolment vs returning sign-in (`src/features/accounts/actions.ts`, `src/features/accounts/return-key-views.tsx`, `src/features/accounts/auth-views.tsx`, `src/app/account/page.tsx`, `src/components/demo.tsx`)**: Kept fresh enrolment (`Start fresh sample account` / `Create fresh sample account`) separate from `Return to an existing sample account` (`ReturnKeySignIn` on `/sign-in`). Added `ReturnKeyIssuer` on `/account` so signed-in users can issue or replace a key shown once in memory (disappearing on reload), return after signing out to the exact same `account.id` and simulated verification progress (`?notice=returned`), receive a generic error (`"Invalid or already-used sandbox return key."`) on revoked/used/invalid/account-ID inputs, and block silent active-session overwrites (`?reason=active-session`) without consuming submitted keys.
+- **Privacy copy (`src/components/public-page.tsx`)**: Updated `/privacy` to document single-use `account_return_keys` digest storage, once-only key display, replacement revocation, active-session guards, separate `hb_draft_session` isolation, and deferred key-loss recovery.
+
+## Phase 3B validation evidence (Agent-reported, post-edit)
+
+All checks below ran after the final Phase 3B code and test edits, with Playwright run against a fresh `.next/dev` server and isolated database `.housingbridge/e2e-drafts.sqlite`:
+
+- `pnpm lint`: passed (exit code 0; 0 errors, 0 warnings).
+- `pnpm typecheck`: passed (exit code 0).
+- `pnpm test` (`vitest run`): passed (exit code 0; **4 test files, 17 passed** in `4.63s`, adding single-use return-key issuance, raw SQLite digest-only verification, replacement revocation, stale/malformed `sessionId` rejection, normalization, single-use & expiry rejection, account restoration with preserved verification flags, and `hb_draft_session` isolation in `tests/unit/accounts.test.ts`).
+- `pnpm build` (`next build`): passed (exit code 0; Next.js 16.4.6 Turbopack, `66` static/SSG paths plus dynamic `/[role]/[[...section]]` and `/account`).
+- `pnpm test:e2e` (`playwright test`): passed (exit code 0; **11/11 Chromium tests passed in `5.2m`**), verifying single-use key generation & reload hiding on `/account`, replacement invalidating prior keys, stale signed-out issuance rejection, generic errors on revoked/account-ID/already-used keys, fresh `hb_account_session` creation restoring the original `acct-<uuid>` and `30% onboarding`, active-session guard blocking return-key overwrite without consuming the unused key, `/privacy` disclosure, and preserved `hb_draft_session` drafts (`months=3`).
+
+## Phase 3B independent review
+
+Verified the local checkpoint order: Phase 2 `19e3ee9`, followed by Phase 3A `c26eebc`. Independently reproduced passing lint, non-incremental typecheck, the production build (66 generated static pages), 17 unit tests, and 11 Chromium tests with isolated SQLite. The Chromium suite confirmed return to the original account with verification state intact, replacement and single-use behavior, and preservation of the anonymous draft.
+
+Two corrections remain before closeout. Return-key issuance checks the session before taking the SQLite write lock, and consumption captures its expiry comparison time before taking that lock. Check session validity and key expiry inside the respective write transactions. Also show the seven-day lifetime and the issued key's expiration to the user, and disclose the lifetime on the privacy page.
+
+### Phase 3B final return-key corrections (Agent-reported, post-edit)
+
+- **Write-lock transactional validity (`src/features/accounts/store.ts`)**: Moved `issueReturnKey` active session resolution (`resolveSession(token, now)`) and `expectedSessionId` binding verification inside `BEGIN IMMEDIATE` (using a post-lock `now` timestamp), rolling back before touching existing keys so rejected issuance always leaves any valid unused key intact. Moved `consumeReturnKey` time capture (`now = nowSeconds()`) inside `BEGIN IMMEDIATE`, keeping expiry checking (`expires_at > now`), atomic `consumed_at` update, fresh `account_sessions` creation, and post-insert session resolution in one SQLite write transaction.
+- **User-facing expiry disclosures (`src/features/accounts/return-key-views.tsx`, `src/components/public-page.tsx`)**: Added explicit 7-day lifetime copy (`"valid for 7 days"`) on `/account` (`ReturnKeyIssuer`) and `/privacy`, and rendered the server-returned `state.expiresAt` UTC ISO-8601 timestamp (`data-testid="issued-return-key-expiry"`) when a return key is issued.
+- **Post-edit validation results (verified December 5, 2026)**:
+  - `pnpm lint`: passed (exit code 0; 0 errors, 0 warnings).
+  - `pnpm typecheck`: passed (exit code 0).
+  - `pnpm test` (`vitest run`): passed (exit code 0; **4 test files, 18 passed** in `3.06s`, adding exact expiry boundary checks at `expiresAt - 1` vs `expiresAt`, rejected-issuance preservation of active unused keys, and write-lock probe checks proving session/binding evaluation on issuance and expiration evaluation on return run inside `BEGIN IMMEDIATE` in `tests/unit/accounts.test.ts`).
+  - `pnpm build` (`next build`): passed (exit code 0; Next.js 16.4.6 Turbopack, `66` static/SSG paths plus dynamic `/[role]/[[...section]]` and `/account`).
+  - `pnpm test:e2e` (`playwright test`): passed (exit code 0; **11/11 Chromium tests passed in `3.0m`** from fresh `.next/dev` on isolated `.housingbridge/e2e-drafts.sqlite`, including 7-day lifetime visibility on `/account` and `/privacy`, server-returned UTC expiry assertion on key issuance, reload hiding of the raw key and expiry, and all existing Phase 2 / 3A / 3B journeys).
+
+### Independent verification of the final Phase 3B corrections
+
+On December 5, 2026, lint, non-incremental typecheck, 18 unit tests, the production build with 66 generated static pages, and all 11 Chromium tests passed. Chromium took 2.9 minutes on a fresh development server with isolated account and draft SQLite files. Unit tests confirmed validity checks under the SQLite write lock, rejection at the exact key expiry boundary, and preservation of the active key after rejected issuance. Browser tests confirmed the seven-day disclosure, the issued UTC expiry timestamp, and same-account return with verification progress and the anonymous draft intact. Both review findings are closed.
+
+## Implemented in Phase 3A (checkpoint `c26eebc`)
 
 - **Server-backed synthetic accounts (`src/features/accounts/config.ts`, `src/features/accounts/store.ts`)**: Added SQLite tables `sandbox_accounts` and `account_sessions` (using `HB_ACCOUNT_DB_PATH` or `HB_DRAFT_DB_PATH`, defaulting to `.housingbridge/drafts.sqlite`). Three clearly labelled synthetic presets (`avery-morgan` Applicant, `jordan-lee` Applicant, `taylor-chen` Landlord) and six demo providers (`Login.gov`, `Google`, `Microsoft`, `Facebook`, `X`, `Email and password`) are validated server-side; each enrolment creates a unique server-generated `acct-<uuid>` ID.
 - **Registration & sign-in hydration and forms (`src/components/demo.tsx`, `src/features/accounts/actions.ts`, `src/features/accounts/auth-views.tsx`, `src/components/public-page.tsx`)**: Preserved `useSyncExternalStore` hydration gating on `Continue past demo check`, preserved the six synthetic provider demos, and wired `Create sample account` / `Continue with sample account` to the `enrollSandboxAccount` Server Action without collecting passwords, real contact details, or verification codes.
@@ -92,5 +134,5 @@ Portable Playwright screenshots generated during `pnpm test:e2e`:
 
 ## Remaining blockers and constraints
 
-- **Phase 2C and Phase 3A independently verified**. Both Phase 2 and Phase 3A changes remain uncommitted in the working tree pending owner-authorized Git checkpoints.
-- **Remaining Phase 3 work**: Official OAuth provider connections (including authorized Login.gov integration), password and account recovery flows (`/forgot-password`, `/recovery`, `/reset-password` remain static previews), role-enforced operational applicant/landlord/agency APIs beyond the openly browsable demo portals, hosted identity proofing callbacks, PostgreSQL/Prisma migration for multi-instance staging, and real notifications/payments. DevBridge remains suspended. [Roadmap](ROADMAP.md)
+- **Phase 2 (`19e3ee9`) and Phase 3A (`c26eebc`) committed locally (unpushed)**; **Phase 3B (Returning sandbox sign-in)** is independently verified and recorded in the local checkpoint following `c26eebc`.
+- **Remaining Phase 3 & staging work**: Official OAuth provider connections (including authorized Login.gov integration), password and account recovery / key-loss recovery flows (`/forgot-password`, `/recovery`, `/reset-password` remain static previews), role-enforced operational applicant/landlord/agency APIs beyond the openly browsable demo portals, hosted identity proofing callbacks, PostgreSQL/Prisma migration for multi-instance staging, and real notifications/payments. DevBridge remains suspended. [Roadmap](ROADMAP.md)
