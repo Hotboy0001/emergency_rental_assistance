@@ -6,6 +6,7 @@ import { Bell } from "lucide-react";
 import { Profile } from "@/components/demo";
 import { PublicPage, publicStaticParams } from "@/components/public-page";
 import { Action, Empty } from "@/components/ui";
+import { requireSandboxAccount } from "@/features/accounts/session";
 import { agencies, draftCompletion } from "@/features/drafts/config";
 import { draftCookie } from "@/features/drafts/messages";
 import { draftStore } from "@/features/drafts/store";
@@ -99,7 +100,13 @@ export default async function PortalPage({
   if (section.length > 1) notFound();
   if (!hasKey(roles, role)) {
     if (section.length) notFound();
-    return <PublicPage page={role} />;
+    if (role === "verify-email" || role === "verify-phone" || role === "sessions") {
+      await requireSandboxAccount();
+    }
+    const query = await searchParams;
+    const reason = typeof query.reason === "string" ? query.reason : undefined;
+    const notice = typeof query.notice === "string" ? query.notice : undefined;
+    return <PublicPage page={role} reason={reason} notice={notice} />;
   }
   const portal = roles[role];
   const active = section[0] ?? "overview";
@@ -250,6 +257,7 @@ export default async function PortalPage({
             )}
             <details>
               <summary>{role === "applicant" ? "Avery Morgan" : "Demo account"}</summary>
+              <Link href="/account">Sandbox account</Link>
               <Link href="/sessions">Session management</Link>
               <Link href="/sign-in">Back to sign in</Link>
             </details>

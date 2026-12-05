@@ -1,6 +1,13 @@
 "use client";
 import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
+import { enrollSandboxAccount } from "@/features/accounts/actions";
+import {
+  accountPresets,
+  authProviders,
+  type AccountPresetId,
+  type AuthProviderId,
+} from "@/features/accounts/config";
 import { completion, profileTasks, sampleProfile, type VerificationState } from "@/lib/profile";
 
 const emptySubscribe = () => () => {};
@@ -20,16 +27,76 @@ export function Profile({interactive=false}: {interactive?:boolean}) {
   </section>;
 }
 
+const providerEntries = Object.entries(authProviders) as Array<[AuthProviderId, string]>;
+const presetEntries = Object.entries(accountPresets) as Array<
+  [AccountPresetId, (typeof accountPresets)[AccountPresetId]]
+>;
+
 export function AuthDemo({register}: {register:boolean}) {
   const hydrated = useHydrated();
   const [cleared, setCleared] = useState(false);
-  const [method, setMethod] = useState("");
+  const [preset, setPreset] = useState<AccountPresetId>("avery-morgan");
+  const [provider, setProvider] = useState<AuthProviderId | "">("");
+  const chosenPreset = accountPresets[preset];
+
   return <section className="card stack">
-    {!cleared ? <><h2>Simulated security check</h2><p>Try the sandbox checkpoint to see the account options.</p><button className="button" type="button" disabled={!hydrated} onClick={() => setCleared(true)}>Continue past demo check</button></> : <>
-      <h2>{register ? "Try account setup" : "Choose a demo sign-in method"}</h2>
-      <div className="provider-grid">{["Login.gov","Google","Microsoft","Facebook","X","Email and password"].map(item => <button className="button secondary" key={item} type="button" onClick={() => setMethod(item)}>{item} · Demo</button>)}</div>
-      {method && <div className="stack" role="status"><p>{method} selected in the sandbox.</p>{register && method === "Email and password" && <p>Sample account: Avery J. Morgan · avery@example.test · 202-555-0100</p>}<Link href={register && method === "Email and password" ? "/verify-email" : "/applicant"}>Continue with sample account</Link></div>}
+    {!cleared ? <>
+      <h2>Simulated security check</h2>
+      <p>Try the sandbox checkpoint to start a fresh sample account. Returning to a previous account is deferred.</p>
+      <button className="button" type="button" disabled={!hydrated} onClick={() => setCleared(true)}>Continue past demo check</button>
+    </> : <>
+      <h2>{register ? "Create a fresh sample account" : "Start a fresh demo account"}</h2>
+      <p className="field-hint">
+        Clearly labelled synthetic presets only. Each enrolment starts a fresh sample account with its own server-generated account ID, even if you pick the same preset again. Returning to a previous account is deferred, and reusing a preset or account ID never grants access to an existing account.
+      </p>
+      <div className="draft-field">
+        <label htmlFor="synthetic-account-preset">Synthetic account preset</label>
+        <select
+          id="synthetic-account-preset"
+          value={preset}
+          onChange={(event) => setPreset(event.target.value as AccountPresetId)}
+        >
+          {presetEntries.map(([id, item]) => (
+            <option key={id} value={id}>
+              {item.label} · {item.syntheticEmail}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="provider-grid">
+        {providerEntries.map(([id, label]) => (
+          <button
+            className={provider === id ? "button" : "button secondary"}
+            key={id}
+            type="button"
+            onClick={() => setProvider(id)}
+          >
+            {label} · Demo
+          </button>
+        ))}
+      </div>
+      {provider && (
+        <div className="stack" role="status">
+          <p>{authProviders[provider]} selected in the sandbox.</p>
+          <p>
+            Sample preset: <strong>{chosenPreset.displayName}</strong> ({chosenPreset.roleLabel}) ·{" "}
+            {chosenPreset.syntheticEmail} · {chosenPreset.syntheticPhone}
+          </p>
+          <form action={enrollSandboxAccount}>
+            <input type="hidden" name="mode" value={register ? "register" : "sign-in"} />
+            <input type="hidden" name="preset" value={preset} />
+            <input type="hidden" name="provider" value={provider} />
+            <button className="button" type="submit">
+              {register ? "Create fresh sample account" : "Start fresh sample account"}
+            </button>
+          </form>
+        </div>
+      )}
     </>}
-    <Link href={register ? "/sign-in" : "/register"}>{register ? "Sign in" : "Create an account"}</Link><Link href="/forgot-password">Account recovery</Link>
+    <div className="actions">
+      <Link href={register ? "/sign-in" : "/register"}>{register ? "Sign in" : "Create an account"}</Link>
+      <Link href="/forgot-password">Account recovery</Link>
+      <Link href="/account">Account page</Link>
+    </div>
   </section>;
 }

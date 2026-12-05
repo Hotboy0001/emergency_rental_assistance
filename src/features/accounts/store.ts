@@ -1,0 +1,366 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import {
+  accountPresets,
+  accountSessionLifetime,
+  isAccountPreset,
+  isAuthProvider,
+  type AccountPresetId,
+  type AuthProviderId,
+  type SandboxAccount,
+  type SandboxSessionInfo,
+} from "./config";
+
+const digest = (token: string) => createHash("sha256").update(token).digest("hex");
+const isHexToken = (token: unknown): token is string =>
+  typeof token === "string" && /^[a-f0-9]{64}$/.test(token);
+export const isSessionUuid = (value: unknown): value is string =>
+  typeof value === "string" &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+
+export type AccountStoreOptions = {
+  nowSeconds?: () => number;
+  sessionTtlSeconds?: number;
+};
+
+export type ResolvedAccountSession = {
+  account: SandboxAccount;
+  session: {
+    sessionId: string;
+    createdAt: string;
+    expiresAt: number;
+  };
+};
+
+export type VerificationOutcome =
+  | { ok: true; alreadyVerified: boolean; account: SandboxAccount }
+  | { ok: false; reason: "session" | "invalid" | "conflict" };
+
+export type SignOutOutcome = "signed-out" | "session" | "invalid" | "conflict";
+
+export type RevokeOutcome =
+  | "revoked-current"
+  | "revoked-other"
+  | "not-found"
+  | "session"
+  | "invalid"
+  | "conflict";
+
+export function openAccountStore(filename: string, options: AccountStoreOptions = {}) {
+  if (filename !== ":memory:") mkdirSync(dirname(resolve(filename)), { recursive: true });
+  const db = new DatabaseSync(filename);
+  const nowSeconds = options.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
+  const defaultTtl = options.sessionTtlSeconds ?? accountSessionLifetime;
+
+  db.exec(`
+    PRAGMA busy_timeout = 5000;
+    PRAGMA foreign_keys = ON;
+    CREATE TABLE IF NOT EXISTS sandbox_accounts (
+      id TEXT PRIMARY KEY,
+      preset_id TEXT NOT NULL,
+      display_name TEXT NOT NULL,
+      synthetic_email TEXT NOT NULL,
+      synthetic_phone TEXT NOT NULL,
+      role TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      email_verified INTEGER NOT NULL DEFAULT 0,
+      email_verified_at TEXT,
+      phone_verified INTEGER NOT NULL DEFAULT 0,
+      phone_verified_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS account_sessions (
+      token_hash TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL UNIQUE,
+      account_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      revoked_at TEXT,
+      FOREIGN KEY (account_id) REFERENCES sandbox_accounts (id) ON DELETE CASCADE
+    );
+  `);
+
+  function mapAccountRow(row: {
+    id: string;
+    preset_id: string;
+    display_name: string;
+    synthetic_email: string;
+    synthetic_phone: string;
+    role: string;
+    provider: string;
+    email_verified: number;
+    email_verified_at: string | null;
+    phone_verified: number;
+    phone_verified_at: string | null;
+    created_at: string;
+  }): SandboxAccount {
+    return {
+      id: row.id,
+      presetId: isAccountPreset(row.preset_id) ? row.preset_id : "avery-morgan",
+      displayName: row.display_name,
+      syntheticEmail: row.synthetic_email,
+      syntheticPhone: row.synthetic_phone,
+      role: row.role === "landlord" ? "landlord" : "applicant",
+      provider: isAuthProvider(row.provider) ? row.provider : "email-password",
+      emailVerified: Boolean(row.email_verified),
+      emailVerifiedAt: row.email_verified_at ?? null,
+      phoneVerified: Boolean(row.phone_verified),
+      phoneVerifiedAt: row.phone_verified_at ?? null,
+      createdAt: row.created_at,
+    };
+  }
+
+  function resolveSession(token: unknown): ResolvedAccountSession | undefined {
+    if (!isHexToken(token)) return undefined;
+    const now = nowSeconds();
+    const row = db
+      .prepare(
+        `
+        SELECT
+          a.id, a.preset_id, a.display_name, a.synthetic_email, a.synthetic_phone,
+          a.role, a.provider, a.email_verified, a.email_verified_at,
+          a.phone_verified, a.phone_verified_at, a.created_at,
+          s.session_id, s.created_at AS session_created_at, s.expires_at
+        FROM account_sessions s
+        JOIN sandbox_accounts a ON a.id = s.account_id
+        WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?
+      `
+      )
+      .get(digest(token), now) as
+      | {
+          id: string;
+          preset_id: string;
+          display_name: string;
+          synthetic_email: string;
+          synthetic_phone: string;
+          role: string;
+          provider: string;
+          email_verified: number;
+          email_verified_at: string | null;
+          phone_verified: number;
+          phone_verified_at: string | null;
+          created_at: string;
+          session_id: string;
+          session_created_at: string;
+          expires_at: number;
+        }
+      | undefined;
+
+    if (!row) return undefined;
+    return {
+      account: mapAccountRow(row),
+      session: {
+        sessionId: row.session_id,
+        createdAt: row.session_created_at,
+        expiresAt: row.expires_at,
+      },
+    };
+  }
+
+  function enroll(presetId: AccountPresetId, provider: AuthProviderId, ttlSeconds = defaultTtl) {
+    const preset = accountPresets[presetId];
+    const now = nowSeconds();
+    const nowIso = new Date(now * 1000).toISOString();
+    const accountId = `acct-${randomUUID()}`;
+    const token = randomBytes(32).toString("hex");
+    const sessionId = randomUUID();
+    const expiresAt = now + ttlSeconds;
+
+    db.prepare("DELETE FROM account_sessions WHERE expires_at <= ?").run(now);
+
+    db.prepare(
+      `
+      INSERT INTO sandbox_accounts (
+        id, preset_id, display_name, synthetic_email, synthetic_phone,
+        role, provider, email_verified, email_verified_at,
+        phone_verified, phone_verified_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, 0, NULL, ?)
+    `
+    ).run(
+      accountId,
+      preset.id,
+      preset.displayName,
+      preset.syntheticEmail,
+      preset.syntheticPhone,
+      preset.role,
+      provider,
+      nowIso
+    );
+
+    db.prepare(
+      `
+      INSERT INTO account_sessions (
+        token_hash, session_id, account_id, created_at, expires_at, revoked_at
+      ) VALUES (?, ?, ?, ?, ?, NULL)
+    `
+    ).run(digest(token), sessionId, accountId, nowIso, expiresAt);
+
+    const resolved = resolveSession(token)!;
+    return {
+      token,
+      account: resolved.account,
+      session: resolved.session,
+    };
+  }
+
+  function startSessionForAccount(accountId: string, ttlSeconds = defaultTtl) {
+    const exists = db
+      .prepare("SELECT id FROM sandbox_accounts WHERE id = ?")
+      .get(accountId) as { id: string } | undefined;
+    if (!exists) return undefined;
+
+    const now = nowSeconds();
+    const nowIso = new Date(now * 1000).toISOString();
+    const token = randomBytes(32).toString("hex");
+    const sessionId = randomUUID();
+    const expiresAt = now + ttlSeconds;
+
+    db.prepare(
+      `
+      INSERT INTO account_sessions (
+        token_hash, session_id, account_id, created_at, expires_at, revoked_at
+      ) VALUES (?, ?, ?, ?, ?, NULL)
+    `
+    ).run(digest(token), sessionId, accountId, nowIso, expiresAt);
+
+    return { token, sessionId, expiresAt };
+  }
+
+  function confirmEmail(token: unknown, expectedSessionId: unknown): VerificationOutcome {
+    const resolved = resolveSession(token);
+    if (!resolved) return { ok: false, reason: "session" };
+    if (!isSessionUuid(expectedSessionId)) return { ok: false, reason: "invalid" };
+    if (expectedSessionId !== resolved.session.sessionId) return { ok: false, reason: "conflict" };
+
+    const alreadyVerified = resolved.account.emailVerified;
+    if (!alreadyVerified) {
+      const nowIso = new Date(nowSeconds() * 1000).toISOString();
+      db.prepare(
+        `
+        UPDATE sandbox_accounts
+        SET email_verified = 1, email_verified_at = COALESCE(email_verified_at, ?)
+        WHERE id = ?
+      `
+      ).run(nowIso, resolved.account.id);
+    }
+    const updated = resolveSession(token);
+    if (!updated) return { ok: false, reason: "session" };
+    return { ok: true, alreadyVerified, account: updated.account };
+  }
+
+  function confirmPhone(token: unknown, expectedSessionId: unknown): VerificationOutcome {
+    const resolved = resolveSession(token);
+    if (!resolved) return { ok: false, reason: "session" };
+    if (!isSessionUuid(expectedSessionId)) return { ok: false, reason: "invalid" };
+    if (expectedSessionId !== resolved.session.sessionId) return { ok: false, reason: "conflict" };
+
+    const alreadyVerified = resolved.account.phoneVerified;
+    if (!alreadyVerified) {
+      const nowIso = new Date(nowSeconds() * 1000).toISOString();
+      db.prepare(
+        `
+        UPDATE sandbox_accounts
+        SET phone_verified = 1, phone_verified_at = COALESCE(phone_verified_at, ?)
+        WHERE id = ?
+      `
+      ).run(nowIso, resolved.account.id);
+    }
+    const updated = resolveSession(token);
+    if (!updated) return { ok: false, reason: "session" };
+    return { ok: true, alreadyVerified, account: updated.account };
+  }
+
+  function listSessions(token: unknown): SandboxSessionInfo[] | undefined {
+    const resolved = resolveSession(token);
+    if (!resolved) return undefined;
+    const now = nowSeconds();
+    const rows = db
+      .prepare(
+        `
+        SELECT session_id, created_at, expires_at
+        FROM account_sessions
+        WHERE account_id = ? AND revoked_at IS NULL AND expires_at > ?
+        ORDER BY created_at DESC
+      `
+      )
+      .all(resolved.account.id, now) as Array<{
+      session_id: string;
+      created_at: string;
+      expires_at: number;
+    }>;
+
+    return rows.map((r) => ({
+      sessionId: r.session_id,
+      createdAt: r.created_at,
+      expiresAt: r.expires_at,
+      isCurrent: r.session_id === resolved.session.sessionId,
+    }));
+  }
+
+  function revokeSession(
+    token: unknown,
+    targetSessionId: unknown,
+    expectedRenderingSessionId: unknown
+  ): RevokeOutcome {
+    const resolved = resolveSession(token);
+    if (!resolved) return "session";
+    if (!isSessionUuid(expectedRenderingSessionId) || !isSessionUuid(targetSessionId)) {
+      return "invalid";
+    }
+    if (expectedRenderingSessionId !== resolved.session.sessionId) {
+      return "conflict";
+    }
+    const nowIso = new Date(nowSeconds() * 1000).toISOString();
+    const res = db
+      .prepare(
+        `
+        UPDATE account_sessions
+        SET revoked_at = ?
+        WHERE session_id = ? AND account_id = ? AND revoked_at IS NULL
+      `
+      )
+      .run(nowIso, targetSessionId, resolved.account.id);
+    if (!res.changes) return "not-found";
+    return targetSessionId === resolved.session.sessionId ? "revoked-current" : "revoked-other";
+  }
+
+  function signOut(token: unknown, expectedSessionId: unknown): SignOutOutcome {
+    const resolved = resolveSession(token);
+    if (!resolved) return "session";
+    if (!isSessionUuid(expectedSessionId)) return "invalid";
+    if (expectedSessionId !== resolved.session.sessionId) return "conflict";
+
+    const nowIso = new Date(nowSeconds() * 1000).toISOString();
+    const res = db
+      .prepare(
+        `
+        UPDATE account_sessions
+        SET revoked_at = ?
+        WHERE token_hash = ? AND session_id = ? AND revoked_at IS NULL
+      `
+      )
+      .run(nowIso, digest(token as string), expectedSessionId);
+    return res.changes > 0 ? "signed-out" : "session";
+  }
+
+  return {
+    close: () => db.close(),
+    enroll,
+    startSessionForAccount,
+    resolveSession,
+    confirmEmail,
+    confirmPhone,
+    listSessions,
+    revokeSession,
+    signOut,
+  };
+}
+
+let localAccountStore: ReturnType<typeof openAccountStore> | undefined;
+export function accountStore() {
+  return (localAccountStore ??= openAccountStore(
+    process.env.HB_ACCOUNT_DB_PATH || process.env.HB_DRAFT_DB_PATH || ".housingbridge/drafts.sqlite"
+  ));
+}

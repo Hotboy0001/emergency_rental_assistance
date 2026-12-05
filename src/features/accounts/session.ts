@@ -1,0 +1,18 @@
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { accountCookie } from "./config";
+import { accountStore, type ResolvedAccountSession } from "./store";
+
+export async function getCurrentSandboxAccount(): Promise<ResolvedAccountSession | undefined> {
+  const token = (await cookies()).get(accountCookie)?.value;
+  if (!token) return undefined;
+  return accountStore().resolveSession(token);
+}
+
+export async function requireSandboxAccount(): Promise<ResolvedAccountSession> {
+  const current = await getCurrentSandboxAccount();
+  if (!current) {
+    redirect("/sign-in?reason=signin-required");
+  }
+  return current;
+}

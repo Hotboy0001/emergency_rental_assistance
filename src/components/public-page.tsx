@@ -1,27 +1,38 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AuthDemo } from "@/components/demo";
 import { EligibilityScreener } from "@/components/eligibility-screener";
 import { ProgramDetailsView } from "@/components/program-details";
 import { ProgramDirectory } from "@/components/program-discovery";
 import { Action } from "@/components/ui";
+import { AccountAuthView } from "@/features/accounts/auth-views";
 import { authPages, hasKey, publicPages, roles } from "@/lib/catalog";
 
+const protectedAuthPages = new Set(["verify-email", "verify-phone", "sessions"]);
+
 export function publicStaticParams() {
-  return [...Object.keys(publicPages), ...Object.keys(authPages), "demo-portals"].map((role) => ({ role }));
+  return [
+    ...Object.keys(publicPages),
+    ...Object.keys(authPages).filter((page) => !protectedAuthPages.has(page)),
+    "demo-portals",
+  ].map((role) => ({ role }));
 }
 
-const nextAuth: Record<string, [string, string]> = {
-  "verify-email": ["Confirm sample email", "/verify-phone"],
-  "verify-phone": ["Confirm sample phone", "/applicant"],
+const deferredRecovery: Record<string, [string, string]> = {
   "forgot-password": ["Try sample recovery", "/recovery"],
   recovery: ["Continue to sample reset", "/reset-password"],
   "reset-password": ["Return to sign in", "/sign-in"],
-  sessions: ["Return to applicant demo", "/applicant"],
 };
 
-export function PublicPage({ page }: { page: string }) {
+export function PublicPage({
+  page,
+  reason,
+  notice,
+}: {
+  page: string;
+  reason?: string;
+  notice?: string;
+}) {
   if (page === "demo-portals") {
     return (
       <div className="container narrow page">
@@ -38,18 +49,26 @@ export function PublicPage({ page }: { page: string }) {
     );
   }
   if (hasKey(authPages, page)) {
-    const next = nextAuth[page];
+    const recovery = deferredRecovery[page];
     return (
       <div className="container narrow page">
         <p className="eyebrow">Sandbox account</p>
         <h1>{authPages[page]}</h1>
-        {next ? (
+        {recovery ? (
           <div className="card stack">
-            <p>This flow uses a prefilled sample account. No message will be sent.</p>
-            <Action href={next[1]}>{next[0]}</Action>
+            <p>
+              Password and recovery flows are deferred to a later phase. This link uses a static sample preview and sends no messages.
+            </p>
+            <Action href={recovery[1]}>{recovery[0]}</Action>
           </div>
         ) : (
-          <AuthDemo register={page === "register"} />
+          <Suspense fallback={<div className="card" role="status">Loading sandbox account controls…</div>}>
+            <AccountAuthView
+              page={page as "sign-in" | "register" | "verify-email" | "verify-phone" | "sessions"}
+              reason={reason}
+              notice={notice}
+            />
+          </Suspense>
         )}
       </div>
     );
@@ -139,12 +158,22 @@ export function PublicPage({ page }: { page: string }) {
           </section>
 
           <section className="card stack">
+            <h2>Server-side sandbox account sessions</h2>
+            <p>
+              Each signed-out enrolment on <Link href="/register">Create an account</Link> or <Link href="/sign-in">Sign in</Link> starts a fresh synthetic sample account with a new server-generated account ID, even if you choose the same synthetic preset again. Returning to an earlier account is deferred until password and provider flows are added, and reusing a synthetic preset or account ID never grants access to an existing account.
+            </p>
+            <p>
+              Simulated email/phone verification state and revocable 24-hour sessions are stored in local SQLite (<code>sandbox_accounts</code> and <code>account_sessions</code> tables) using a separate <code>HttpOnly</code>, <code>SameSite=Lax</code> cookie (<code>hb_account_session</code>, <code>Secure</code> in production). Active sessions are never silently replaced by a new enrolment, and account sessions remain strictly separate from anonymous draft sessions (<code>hb_draft_session</code>). Signing out revokes the server-side session immediately.
+            </p>
+          </section>
+
+          <section className="card stack">
             <h2>First-party URL parameters and browser-only simulations</h2>
             <p>
               Directory filter selections—including state, county, and ZIP code inputs—are placed in first-party URLs (for example, <code>/find-assistance?state=WA&amp;zip=98520</code>) so searches can be shared or reloaded locally.
             </p>
             <p>
-              Other interactive features—including the sign-in demo, identity verification result selector, preliminary eligibility screener, and support chat canned messages—operate with synthetic fixtures in browser memory and do not send credentials, files, or messages to external government or commercial services.
+              Other interactive features—including the identity verification result selector, preliminary eligibility screener, and support chat canned messages—operate with synthetic fixtures in browser memory and do not send credentials, files, or messages to external government or commercial services.
             </p>
           </section>
 

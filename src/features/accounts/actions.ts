@@ -1,0 +1,155 @@
+"use server";
+
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import {
+  accountCookie,
+  accountSessionLifetime,
+  isAccountPreset,
+  isAuthProvider,
+} from "./config";
+import { accountStore } from "./store";
+
+type SafeAccountPath =
+  | "/account"
+  | "/verify-phone"
+  | "/verify-email"
+  | "/sessions"
+  | "/sign-in"
+  | "/register";
+
+function allowlistedNextPath(value: unknown, fallback: SafeAccountPath): SafeAccountPath {
+  if (
+    value === "/account" ||
+    value === "/verify-phone" ||
+    value === "/verify-email" ||
+    value === "/sessions" ||
+    value === "/sign-in" ||
+    value === "/register"
+  ) {
+    return value;
+  }
+  return fallback;
+}
+
+export async function enrollSandboxAccount(formData: FormData) {
+  const mode = formData.get("mode") === "register" ? "register" : "sign-in";
+  const jar = await cookies();
+  const existingToken = jar.get(accountCookie)?.value;
+
+  // Prevent a new enrolment from silently replacing an active account session.
+  if (existingToken && accountStore().resolveSession(existingToken)) {
+    redirect(`/${mode}?reason=active-session`);
+  }
+
+  const preset = formData.get("preset");
+  const provider = formData.get("provider");
+  if (!isAccountPreset(preset) || !isAuthProvider(provider)) {
+    redirect(`/${mode}?reason=invalid`);
+  }
+
+  const enrolled = accountStore().enroll(preset, provider);
+  // Set only the account-session cookie; never read or modify hb_draft_session.
+  jar.set(accountCookie, enrolled.token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: accountSessionLifetime,
+  });
+
+  if (mode === "register") {
+    redirect("/verify-email?notice=enrolled");
+  }
+  redirect("/account?notice=signed-in");
+}
+
+export async function confirmSampleEmail(formData: FormData) {
+  const jar = await cookies();
+  const token = jar.get(accountCookie)?.value ?? "";
+  const expectedSessionId = formData.get("sessionId");
+  const target = allowlistedNextPath(formData.get("next"), "/verify-phone");
+  const returnPath = allowlistedNextPath(formData.get("returnTo"), "/verify-email");
+
+  const outcome = accountStore().confirmEmail(token, expectedSessionId);
+  if (!outcome.ok) {
+    if (outcome.reason === "session") {
+      jar.delete(accountCookie);
+      redirect("/sign-in?reason=signin-required");
+    }
+    // Stale or invalid session binding: preserve current session, account state, and cookie.
+    redirect(`${returnPath}?notice=stale-session`);
+  }
+
+  const notice = outcome.alreadyVerified ? "email-already-verified" : "email-verified";
+  redirect(`${target}?notice=${notice}`);
+}
+
+export async function confirmSamplePhone(formData: FormData) {
+  const jar = await cookies();
+  const token = jar.get(accountCookie)?.value ?? "";
+  const expectedSessionId = formData.get("sessionId");
+  const target = allowlistedNextPath(formData.get("next"), "/account");
+  const returnPath = allowlistedNextPath(formData.get("returnTo"), "/verify-phone");
+
+  const outcome = accountStore().confirmPhone(token, expectedSessionId);
+  if (!outcome.ok) {
+    if (outcome.reason === "session") {
+      jar.delete(accountCookie);
+      redirect("/sign-in?reason=signin-required");
+    }
+    // Stale or invalid session binding: preserve current session, account state, and cookie.
+    redirect(`${returnPath}?notice=stale-session`);
+  }
+
+  const notice = outcome.alreadyVerified ? "phone-already-verified" : "phone-verified";
+  redirect(`${target}?notice=${notice}`);
+}
+
+export async function revokeAccountSession(formData: FormData) {
+  const jar = await cookies();
+  const token = jar.get(accountCookie)?.value ?? "";
+  const targetSessionId = formData.get("sessionId");
+  const renderingSessionId = formData.get("renderingSessionId");
+  const target = allowlistedNextPath(formData.get("next"), "/sessions");
+
+  const outcome = accountStore().revokeSession(token, targetSessionId, renderingSessionId);
+
+  if (outcome === "session") {
+    jar.delete(accountCookie);
+    redirect("/sign-in?reason=signin-required");
+  }
+  if (outcome === "conflict") {
+    // Stale form: do not revoke the active session or clear its cookie.
+    redirect(`${target}?notice=stale-session`);
+  }
+  if (outcome === "invalid" || outcome === "not-found") {
+    redirect(`${target}?notice=invalid-session`);
+  }
+  if (outcome === "revoked-current") {
+    jar.delete(accountCookie);
+    redirect("/sign-in?reason=signed-out");
+  }
+
+  redirect(`${target}?notice=session-revoked`);
+}
+
+export async function signOutAccount(formData: FormData) {
+  const jar = await cookies();
+  const token = jar.get(accountCookie)?.value ?? "";
+  const expectedSessionId = formData.get("sessionId");
+  const returnPath = allowlistedNextPath(formData.get("returnTo"), "/account");
+
+  const outcome = accountStore().signOut(token, expectedSessionId);
+  if (outcome === "session") {
+    jar.delete(accountCookie);
+    redirect("/sign-in?reason=signin-required");
+  }
+  if (outcome === "conflict" || outcome === "invalid") {
+    // Stale or malformed binding: preserve active session and cookie.
+    redirect(`${returnPath}?notice=stale-session`);
+  }
+
+  jar.delete(accountCookie);
+  redirect("/sign-in?reason=signed-out");
+}

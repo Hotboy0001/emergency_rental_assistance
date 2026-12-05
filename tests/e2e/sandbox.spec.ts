@@ -18,7 +18,11 @@ test("public information, homepage location search, and sandbox account flow are
   await expect(page.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
   await page.getByRole("button", { name: "Continue past demo check" }).click();
   await page.getByRole("button", { name: "Google · Demo" }).click();
-  await page.getByRole("link", { name: "Continue with sample account" }).click();
+  await page.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(page).toHaveURL(/\/account/);
+  await expect(page.getByRole("heading", { name: "Avery J. Morgan" })).toBeVisible();
+  await expect(page.getByText(/acct-/)).toBeVisible();
+  await page.getByRole("link", { name: /Open applicant demo portal/i }).click();
   await expect(page.getByRole("heading", { name: "Welcome, Avery" })).toBeVisible();
 });
 
@@ -490,4 +494,170 @@ test("desktop floating Support stays clear of controls at 901, 1024, and 1280 wi
   await page.screenshot({ path: testInfo.outputPath("desktop-1280-footer.png") });
   await demoPortalsLink.click();
   await expect(page).toHaveURL(/\/demo-portals/);
+});
+
+test("sandbox account onboarding, simulated verification, reload, sign-out revocation, fresh enrolment, stale bindings, context isolation, and draft separation", async ({
+  browser,
+  page,
+}) => {
+  test.slow();
+
+  // 1. Direct signed-out access to protected routes requires sign-in
+  for (const protectedPath of ["/account", "/verify-email", "/verify-phone", "/sessions"]) {
+    await page.goto(protectedPath);
+    await expect(page).toHaveURL(/\/sign-in\?reason=signin-required/);
+    await expect(page.getByText(/Sign in required/i)).toBeVisible();
+  }
+
+  // 2. Keep an anonymous draft session separate in the same browser context
+  await page.goto("/applicant/new-application");
+  await page.getByLabel("Sample agency").selectOption("harbor");
+  await page.getByRole("button", { name: "Start a demo draft" }).click();
+  await page.getByLabel("Months of outstanding rent").selectOption("3");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible();
+
+  // 3. Prepare a second signed-out /sign-in tab BEFORE enrolling to test stale enrolment guard
+  const staleEnrollTab = await page.context().newPage();
+  await staleEnrollTab.goto("/sign-in");
+  await expect(staleEnrollTab.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+  await staleEnrollTab.getByRole("button", { name: "Continue past demo check" }).click();
+  await staleEnrollTab.getByLabel("Synthetic account preset").selectOption("jordan-lee");
+  await staleEnrollTab.getByRole("button", { name: "Google · Demo" }).click();
+
+  // 4. Register a new synthetic account and complete simulated email + phone verification
+  await page.goto("/register");
+  await expect(page.getByText(/Returning to a previous account is deferred/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+  await page.getByRole("button", { name: "Email and password · Demo" }).click();
+  await page.getByRole("button", { name: "Create fresh sample account" }).click();
+
+  await expect(page).toHaveURL(/\/verify-email/);
+  await page.getByRole("button", { name: "Confirm sample email" }).click();
+  await expect(page).toHaveURL(/\/verify-phone/);
+  await page.getByRole("button", { name: "Confirm sample phone" }).click();
+  await expect(page).toHaveURL(/\/account/);
+
+  await expect(page.getByRole("heading", { name: "Avery J. Morgan" })).toBeVisible();
+  await expect(page.getByText("30% onboarding")).toBeVisible();
+  const accountIdText = (await page.locator("dl code").first().textContent())?.trim() ?? "";
+  expect(accountIdText).toMatch(/^acct-[0-9a-f-]{36}$/i);
+
+  // Stale enrolment tab must NOT silently replace the active Avery session
+  await staleEnrollTab.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(staleEnrollTab).toHaveURL(/\/sign-in\?reason=active-session/);
+  await expect(staleEnrollTab.getByText(/Signed in as Avery J\. Morgan/i)).toBeVisible();
+  await expect(staleEnrollTab.getByText(accountIdText)).toBeVisible();
+  await expect(staleEnrollTab.getByRole("button", { name: "Start fresh sample account" })).toHaveCount(0);
+  await staleEnrollTab.close();
+
+  // Verify HttpOnly & SameSite attributes on hb_account_session cookie
+  const contextCookies = await page.context().cookies();
+  const acctCookie = contextCookies.find((c) => c.name === "hb_account_session");
+  const draftCookie = contextCookies.find((c) => c.name === "hb_draft_session");
+  expect(acctCookie).toBeDefined();
+  expect(acctCookie?.httpOnly).toBe(true);
+  expect(acctCookie?.sameSite).toBe("Lax");
+  expect(draftCookie).toBeDefined();
+  expect(acctCookie?.value).not.toBe(draftCookie?.value);
+
+  // Repeat confirmation on /account is harmless and keeps Verified state
+  await page.getByRole("button", { name: "Confirm sample email" }).click();
+  await expect(page.getByText(/already verified/i)).toBeVisible();
+  await expect(page.getByText("30% onboarding")).toBeVisible();
+
+  // Reload persistence
+  await page.reload();
+  await expect(page.getByText(accountIdText)).toBeVisible();
+  await expect(page.getByText("30% onboarding")).toBeVisible();
+
+  // 5. Independent browser context using the SAME preset gets its own account ID & isolated state
+  const secondContext = await browser.newContext();
+  try {
+    const secondPage = await secondContext.newPage();
+    await secondPage.goto("/account");
+    await expect(secondPage).toHaveURL(/\/sign-in\?reason=signin-required/);
+
+    await secondPage.goto("/register");
+    await secondPage.getByRole("button", { name: "Continue past demo check" }).click();
+    await secondPage.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+    await secondPage.getByRole("button", { name: "Login.gov · Demo" }).click();
+    await secondPage.getByRole("button", { name: "Create fresh sample account" }).click();
+    await expect(secondPage).toHaveURL(/\/verify-email/);
+    await secondPage.goto("/account");
+    await expect(secondPage.getByRole("heading", { name: "Avery J. Morgan" })).toBeVisible();
+    await expect(secondPage.locator("dd", { hasText: "Applicant" })).toBeVisible();
+    await expect(secondPage.getByText("10% onboarding")).toBeVisible();
+    const secondAccountId = (await secondPage.locator("dl code").first().textContent())?.trim() ?? "";
+    expect(secondAccountId).toMatch(/^acct-[0-9a-f-]{36}$/i);
+    expect(secondAccountId).not.toBe(accountIdText);
+  } finally {
+    await secondContext.close();
+  }
+
+  // 6. Open stale tabs for the current Avery session before signing out & enrolling a fresh account
+  const staleAccountTab = await page.context().newPage();
+  await staleAccountTab.goto("/account");
+  await expect(staleAccountTab.getByText(accountIdText)).toBeVisible();
+
+  const staleVerifyTab = await page.context().newPage();
+  await staleVerifyTab.goto("/verify-email");
+  await expect(staleVerifyTab.getByText(accountIdText)).toBeVisible();
+
+  const staleSessionsTab = await page.context().newPage();
+  await staleSessionsTab.goto("/sessions");
+  await expect(staleSessionsTab.getByText(accountIdText)).toBeVisible();
+
+  // 7. Sign out revokes server-side session; reload and direct access require sign-in
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/sign-in\?reason=signed-out/);
+  await expect(page.getByText(/signed out.*revoked/i)).toBeVisible();
+
+  await page.goto("/account");
+  await expect(page).toHaveURL(/\/sign-in\?reason=signin-required/);
+
+  // 8. Fresh enrolment after sign-out using the SAME preset starts a brand-new unverified account
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+  await page.getByRole("button", { name: "Google · Demo" }).click();
+  await page.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(page).toHaveURL(/\/account/);
+  await expect(page.getByText("10% onboarding")).toBeVisible();
+  const freshAccountId = (await page.locator("dl code").first().textContent())?.trim() ?? "";
+  expect(freshAccountId).toMatch(/^acct-[0-9a-f-]{36}$/i);
+  expect(freshAccountId).not.toBe(accountIdText);
+  const freshCookieBeforeStale = (await page.context().cookies()).find(
+    (c) => c.name === "hb_account_session"
+  )?.value;
+  expect(freshCookieBeforeStale).toBeDefined();
+
+  // 9. Submitting stale verify, stale revoke, and stale sign-out tabs must NOT alter or sign out freshAccountId
+  await staleVerifyTab.getByRole("button", { name: "Confirm sample email" }).click();
+  await expect(staleVerifyTab.getByText(/earlier or signed-out session/i)).toBeVisible();
+  await staleVerifyTab.close();
+
+  await staleSessionsTab.getByRole("button", { name: /revoke current/i }).click();
+  await expect(staleSessionsTab.getByText(/earlier or signed-out session/i)).toBeVisible();
+  await staleSessionsTab.close();
+
+  await staleAccountTab.getByRole("button", { name: "Sign out" }).click();
+  await expect(staleAccountTab.getByText(/earlier or signed-out session/i)).toBeVisible();
+  await staleAccountTab.close();
+
+  // Fresh session cookie, ID, and unverified status remain completely intact
+  await page.reload();
+  await expect(page).toHaveURL(/\/account/);
+  await expect(page.getByText(freshAccountId)).toBeVisible();
+  await expect(page.getByText("10% onboarding")).toBeVisible();
+  const freshCookieAfterStale = (await page.context().cookies()).find(
+    (c) => c.name === "hb_account_session"
+  )?.value;
+  expect(freshCookieAfterStale).toBe(freshCookieBeforeStale);
+
+  // 10. Anonymous draft remains intact and separate after all account lifecycle transitions
+  await page.goto("/applicant/new-application");
+  await expect(page.getByText("Sample agency Harbor County")).toBeVisible();
+  await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");
 });
