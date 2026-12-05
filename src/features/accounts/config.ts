@@ -87,6 +87,11 @@ export type SandboxSessionInfo = {
   isCurrent: boolean;
 };
 
+export type SandboxWorkspaceState = {
+  tourComplete: boolean;
+  updatedAt: string | null;
+};
+
 export function accountOnboardingPercent(account: Pick<SandboxAccount, "emailVerified" | "phoneVerified">): number {
   let percent = 10; // Account creation (10%) per profile model
   if (account.emailVerified) percent += 10;

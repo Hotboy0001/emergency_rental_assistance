@@ -79,6 +79,9 @@ export async function AccountAuthView({
             </p>
             <div className="actions">
               <Action href="/account">Open protected account page</Action>
+              <Link className="button secondary" href={`/workspace/${current.account.role}`}>
+                Open protected {current.account.role} workspace
+              </Link>
               <form action={signOutAccount}>
                 <input type="hidden" name="sessionId" value={current.session.sessionId} />
                 <input type="hidden" name="returnTo" value={`/${page}`} />

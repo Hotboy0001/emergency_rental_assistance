@@ -371,4 +371,183 @@ describe("sandbox account onboarding, verification, and sessions", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("enforces role boundaries, idempotent per-account workspace saves, and stale-session protection", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-workspace-"));
+    const dbPath = join(dir, "workspace.sqlite");
+    let now = 1_800_300_000;
+    const store = openAccountStore(dbPath, { nowSeconds: () => now });
+    const drafts = openDraftStore(dbPath);
+
+    try {
+      // Signed-out requests fail cleanly
+      expect(store.getWorkspaceState("", "applicant")).toEqual({ ok: false, reason: "session" });
+      expect(
+        store.setWorkspaceTour("", "landlord", "00000000-0000-0000-0000-000000000000", true)
+      ).toEqual({
+        ok: false,
+        reason: "session",
+      });
+
+      const avery = store.enroll("avery-morgan", "google");
+      const jordan = store.enroll("jordan-lee", "login-gov");
+      const taylor = store.enroll("taylor-chen", "email-password");
+
+      // Wrong-role reads and saves are denied for both roles
+      expect(store.getWorkspaceState(avery.token, "landlord")).toEqual({
+        ok: false,
+        reason: "role",
+      });
+      expect(
+        store.setWorkspaceTour(avery.token, "landlord", avery.session.sessionId, true)
+      ).toEqual({
+        ok: false,
+        reason: "role",
+      });
+      expect(store.getWorkspaceState(taylor.token, "applicant")).toEqual({
+        ok: false,
+        reason: "role",
+      });
+      expect(
+        store.setWorkspaceTour(taylor.token, "applicant", taylor.session.sessionId, true)
+      ).toEqual({
+        ok: false,
+        reason: "role",
+      });
+
+      // Stale, malformed session bindings, and invalid boolean inputs are denied without mutating state
+      expect(store.setWorkspaceTour(avery.token, "applicant", "not-a-uuid", true)).toEqual({
+        ok: false,
+        reason: "invalid",
+      });
+      expect(
+        store.setWorkspaceTour(avery.token, "applicant", avery.session.sessionId, "yes")
+      ).toEqual({
+        ok: false,
+        reason: "invalid",
+      });
+      expect(
+        store.setWorkspaceTour(avery.token, "applicant", jordan.session.sessionId, true)
+      ).toEqual({
+        ok: false,
+        reason: "conflict",
+      });
+      expect(store.getWorkspaceState(avery.token, "applicant")).toMatchObject({
+        ok: true,
+        state: { tourComplete: false, updatedAt: null },
+      });
+
+      // Saving true persists complete, and repeating true leaves complete + timestamp intact
+      const completed = store.setWorkspaceTour(
+        avery.token,
+        "applicant",
+        avery.session.sessionId,
+        true
+      );
+      expect(completed).toMatchObject({
+        ok: true,
+        account: { id: avery.account.id, role: "applicant" },
+        state: { tourComplete: true },
+      });
+      if (!completed.ok) throw new Error("Expected complete workspace save");
+      const completedAt = completed.state.updatedAt;
+
+      now += 15;
+      const repeatedComplete = store.setWorkspaceTour(
+        avery.token,
+        "applicant",
+        avery.session.sessionId,
+        true
+      );
+      expect(repeatedComplete).toMatchObject({
+        ok: true,
+        state: { tourComplete: true, updatedAt: completedAt },
+      });
+      expect(store.getWorkspaceState(jordan.token, "applicant")).toMatchObject({
+        ok: true,
+        state: { tourComplete: false, updatedAt: null },
+      });
+
+      // Saving false resets incomplete, and repeating false leaves incomplete + timestamp intact
+      now += 15;
+      const reset = store.setWorkspaceTour(
+        avery.token,
+        "applicant",
+        avery.session.sessionId,
+        false
+      );
+      expect(reset).toMatchObject({
+        ok: true,
+        state: { tourComplete: false },
+      });
+      if (!reset.ok) throw new Error("Expected reset workspace save");
+      const resetAt = reset.state.updatedAt;
+      expect(resetAt).not.toBe(completedAt);
+
+      now += 15;
+      const repeatedReset = store.setWorkspaceTour(
+        avery.token,
+        "applicant",
+        avery.session.sessionId,
+        false
+      );
+      expect(repeatedReset).toMatchObject({
+        ok: true,
+        state: { tourComplete: false, updatedAt: resetAt },
+      });
+
+      expect(
+        store.setWorkspaceTour(avery.token, "applicant", avery.session.sessionId, true)
+      ).toMatchObject({
+        ok: true,
+        state: { tourComplete: true },
+      });
+
+      // Landlord workspace state persists independently of applicant accounts
+      expect(
+        store.setWorkspaceTour(taylor.token, "landlord", taylor.session.sessionId, true)
+      ).toMatchObject({
+        ok: true,
+        account: { id: taylor.account.id, role: "landlord" },
+        state: { tourComplete: true },
+      });
+      expect(store.getWorkspaceState(jordan.token, "applicant")).toMatchObject({
+        ok: true,
+        state: { tourComplete: false, updatedAt: null },
+      });
+
+      // Workspace state survives sign-out + return-key restoration for the same account
+      const keyRes = store.issueReturnKey(avery.token, avery.session.sessionId);
+      expect(keyRes.ok).toBe(true);
+      if (!keyRes.ok) throw new Error("Expected return key");
+      expect(store.signOut(avery.token, avery.session.sessionId)).toBe("signed-out");
+      expect(store.getWorkspaceState(avery.token, "applicant")).toEqual({
+        ok: false,
+        reason: "session",
+      });
+      const returned = store.consumeReturnKey(keyRes.returnKey);
+      expect(returned.ok).toBe(true);
+      if (!returned.ok) throw new Error("Expected return key login");
+      expect(store.getWorkspaceState(returned.token, "applicant")).toMatchObject({
+        ok: true,
+        state: { tourComplete: true },
+      });
+
+      // Anonymous draft sessions remain completely separate
+      const draftToken = drafts.start("harbor");
+      const draftOwner = drafts.session(draftToken)!.owner;
+      expect(
+        drafts.save(draftToken, 0, { months: 3, reason: "lost-income" }, { owner: draftOwner, draftId: "" })
+      ).toBe("saved");
+      expect(store.getWorkspaceState(draftToken, "applicant")).toEqual({
+        ok: false,
+        reason: "session",
+      });
+      expect(drafts.read(draftToken)).toMatchObject({ months: 3, reason: "lost-income" });
+    } finally {
+      drafts.close();
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

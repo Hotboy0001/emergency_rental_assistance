@@ -35,9 +35,9 @@ export function PublicPage({
 }) {
   if (page === "demo-portals") {
     return (
-      <div className="container narrow page">
+      <div className="container narrow page stack">
         <h1>Demo portals</h1>
-        <p>Browse sample workspaces by role. All portals display synthetic demonstration data only.</p>
+        <p>Browse sample workspaces by role. All portals below display public synthetic demonstration data only; signed-in applicant and landlord accounts also have role-protected workspaces at <Link href="/workspace">Protected workspaces</Link>.</p>
         <ul className="card rows">
           {Object.entries(roles).map(([key, role]) => (
             <li key={key}>
@@ -166,7 +166,7 @@ export function PublicPage({
               While signed in, you can generate a single-use sandbox return key (valid for 7 days) on <Link href="/account">Account</Link> to return after signing out. The raw key is generated on the server, displayed only when issued alongside its UTC expiration timestamp, kept out of URLs and logs, and stored solely as a cryptographic digest in local SQLite (<code>account_return_keys</code>). Issuing a replacement key revokes any prior unused key for that account, unused keys expire automatically after 7 days, and signing in with a valid key consumes it immediately and starts a fresh revocable session for the same sample account. Key loss recovery, passwords, and live provider OAuth remain deferred.
             </p>
             <p>
-              Simulated email/phone verification state and revocable 24-hour sessions are stored in local SQLite (<code>sandbox_accounts</code> and <code>account_sessions</code> tables) using a separate <code>HttpOnly</code>, <code>SameSite=Lax</code> cookie (<code>hb_account_session</code>, <code>Secure</code> in production). Active sessions are never silently replaced by a new enrolment or return-key submission, and account sessions remain strictly separate from anonymous draft sessions (<code>hb_draft_session</code>). Signing out revokes the server-side session immediately.
+              Simulated email/phone verification state, revocable 24-hour sessions, and per-account workspace state (such as synthetic workspace tour completion) are stored in local SQLite (<code>sandbox_accounts</code>, <code>account_sessions</code>, and <code>account_workspace_state</code> tables) using a separate <code>HttpOnly</code>, <code>SameSite=Lax</code> cookie (<code>hb_account_session</code>, <code>Secure</code> in production). Active sessions are never silently replaced by a new enrolment or return-key submission, and account sessions remain strictly separate from anonymous draft sessions (<code>hb_draft_session</code>). Signing out revokes the server-side session immediately.
             </p>
           </section>
 

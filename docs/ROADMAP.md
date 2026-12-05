@@ -8,7 +8,7 @@ Phase 2C and Phase 3A sandbox onboarding are independently verified. The working
 | 2A | Development environment recovery and validation | Earlier baseline checks independently verified |
 | 2B | Fictional programme discovery, preliminary screening and tenant-scoped draft applications | Implemented in the working tree |
 | 2C | Independent review, visual inspection and targeted correction of findings | Independently verified. Awaiting Git checkpoint |
-| 3 | Authentication and account onboarding | Phases 3A and 3B independently verified. Subsequent milestones pending |
+| 3 | Authentication and account onboarding | Phases 3A, 3B and 3C independently verified. Subsequent milestones pending |
 | 4 | Profile completion and hosted identity verification sandbox | Planned |
 | 5 | Complete rental assistance applications and supporting documents | Planned |
 | 6 | Landlord portal | Planned |

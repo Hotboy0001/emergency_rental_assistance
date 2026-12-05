@@ -823,3 +823,210 @@ test("sandbox return key issuance, single-use return sign-in, revocation, and dr
   await expect(page.getByText("Sample agency Harbor County")).toBeVisible();
   await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");
 });
+
+test("protected applicant and landlord workspaces enforce role access, persist reversible tour state per account, and keep demos and drafts separate", async ({
+  browser,
+  page,
+}) => {
+  test.slow();
+
+  // 1. Signed-out access to protected workspaces redirects to sign-in
+  for (const workspacePath of ["/workspace", "/workspace/applicant", "/workspace/landlord"]) {
+    await page.goto(workspacePath);
+    await expect(page).toHaveURL(/\/sign-in\?reason=signin-required/, { timeout: 15_000 });
+    await expect(page.getByText(/Sign in required/i)).toBeVisible();
+  }
+
+  // 2. Keep an anonymous draft session separate and verify public demo portals stay open
+  await page.goto("/applicant/new-application");
+  await page.getByLabel("Sample agency").selectOption("harbor");
+  await page.getByRole("button", { name: "Start a demo draft" }).click();
+  await page.getByLabel("Months of outstanding rent").selectOption("3");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible({ timeout: 15_000 });
+
+  await page.goto("/applicant");
+  await expect(page.getByRole("heading", { name: "Welcome, Avery" })).toBeVisible();
+  await page.goto("/landlord");
+  await expect(page.getByRole("heading", { name: "Tenant assistance requests" })).toBeVisible();
+
+  // 3. Enroll Avery (Applicant), follow /account workspace link, toggle tour state, and verify wrong-role page denial (403)
+  await page.goto("/sign-in");
+  await expect(page.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+  await page.getByRole("button", { name: "Google · Demo" }).click();
+  await page.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+
+  const averyId = (await page.locator("dl code").first().textContent())?.trim() ?? "";
+  expect(averyId).toMatch(/^acct-/);
+  await page.getByRole("link", { name: "Open protected applicant workspace" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant/, { timeout: 15_000 });
+  await expect(page.getByRole("heading", { name: "Applicant sandbox workspace" })).toBeVisible();
+  await expect(page.getByText(averyId).first()).toBeVisible();
+  await expect(page.getByTestId("workspace-tour-status")).toHaveText("Not completed");
+
+  // Two-tab idempotent save: repeating "Mark workspace tour complete" from another tab keeps Completed
+  const repeatCompleteTab = await page.context().newPage();
+  await repeatCompleteTab.goto("/workspace/applicant");
+  await expect(
+    repeatCompleteTab.getByRole("button", { name: "Mark workspace tour complete" })
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "Mark workspace tour complete" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\?notice=tour-completed/, { timeout: 15_000 });
+  await expect(page.getByTestId("workspace-tour-status")).toHaveText("Completed");
+  await expect(page.getByTestId("workspace-tour-badge")).toHaveText("Workspace tour complete");
+  await expect(page.getByTestId("workspace-tour-updated")).not.toHaveText("Not updated yet");
+  const completedTimestamp =
+    (await page.getByTestId("workspace-tour-updated").textContent())?.trim() ?? "";
+
+  await repeatCompleteTab.getByRole("button", { name: "Mark workspace tour complete" }).click();
+  await expect(repeatCompleteTab).toHaveURL(/\/workspace\/applicant\?notice=tour-completed/, {
+    timeout: 15_000,
+  });
+  await expect(repeatCompleteTab.getByTestId("workspace-tour-status")).toHaveText("Completed");
+  await expect(repeatCompleteTab.getByTestId("workspace-tour-updated")).toHaveText(
+    completedTimestamp
+  );
+  await repeatCompleteTab.close();
+
+  await page.reload();
+  await expect(page.getByTestId("workspace-tour-status")).toHaveText("Completed");
+
+  // Two-tab idempotent reset: repeating "Mark workspace tour incomplete" from another tab keeps Not completed
+  const repeatResetTab = await page.context().newPage();
+  await repeatResetTab.goto("/workspace/applicant");
+  await expect(
+    repeatResetTab.getByRole("button", { name: "Mark workspace tour incomplete" })
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "Mark workspace tour incomplete" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\?notice=tour-reset/, { timeout: 15_000 });
+  await expect(page.getByTestId("workspace-tour-status")).toHaveText("Not completed");
+  const resetTimestamp =
+    (await page.getByTestId("workspace-tour-updated").textContent())?.trim() ?? "";
+
+  await repeatResetTab.getByRole("button", { name: "Mark workspace tour incomplete" }).click();
+  await expect(repeatResetTab).toHaveURL(/\/workspace\/applicant\?notice=tour-reset/, {
+    timeout: 15_000,
+  });
+  await expect(repeatResetTab.getByTestId("workspace-tour-status")).toHaveText("Not completed");
+  await expect(repeatResetTab.getByTestId("workspace-tour-updated")).toHaveText(resetTimestamp);
+  await repeatResetTab.close();
+
+  await page.getByRole("button", { name: "Mark workspace tour complete" }).click();
+  await expect(page.getByTestId("workspace-tour-status")).toHaveText("Completed");
+
+  // Wrong-role page read: Applicant accessing /workspace/landlord gets 403 Access denied
+  const applicantDeniedResponse = await page.goto("/workspace/landlord");
+  expect(applicantDeniedResponse?.status()).toBe(403);
+  await expect(page.getByRole("heading", { name: "Access denied" })).toBeVisible();
+  await expect(page.getByText(/required role for this protected workspace/i)).toBeVisible();
+
+  await page.getByRole("link", { name: "Open your sandbox account" }).click();
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+  await page.getByRole("link", { name: "Open protected applicant workspace" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant/, { timeout: 15_000 });
+  await expect(page.getByTestId("workspace-tour-status")).toHaveText("Completed");
+
+  // 4. Isolation between two accounts with the same role (Jordan Lee vs Avery Morgan)
+  const jordanContext = await browser.newContext();
+  try {
+    const jordanPage = await jordanContext.newPage();
+    await jordanPage.goto("/sign-in");
+    await expect(jordanPage.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+    await jordanPage.getByRole("button", { name: "Continue past demo check" }).click();
+    await jordanPage.getByLabel("Synthetic account preset").selectOption("jordan-lee");
+    await jordanPage.getByRole("button", { name: "Login.gov · Demo" }).click();
+    await jordanPage.getByRole("button", { name: "Start fresh sample account" }).click();
+    await expect(jordanPage).toHaveURL(/\/account/, { timeout: 15_000 });
+
+    const jordanId = (await jordanPage.locator("dl code").first().textContent())?.trim() ?? "";
+    expect(jordanId).not.toBe(averyId);
+
+    await jordanPage.getByRole("link", { name: "Open protected applicant workspace" }).click();
+    await expect(jordanPage).toHaveURL(/\/workspace\/applicant/, { timeout: 15_000 });
+    await expect(jordanPage.getByText(jordanId).first()).toBeVisible();
+    await expect(jordanPage.getByTestId("workspace-tour-status")).toHaveText("Not completed");
+  } finally {
+    await jordanContext.close();
+  }
+
+  // Keep a stale applicant workspace tab open before switching the browser to a landlord account
+  const staleApplicantTab = await page.context().newPage();
+  await staleApplicantTab.goto("/workspace/applicant");
+  await expect(staleApplicantTab.getByRole("button", { name: "Mark workspace tour incomplete" })).toBeVisible();
+
+  // 5. Sign out Avery, enroll Taylor (Landlord), test wrong-role action denial & landlord workspace
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/sign-in\?reason=signed-out/, { timeout: 15_000 });
+
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("taylor-chen");
+  await page.getByRole("button", { name: "Email and password · Demo" }).click();
+  await page.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+
+  const taylorId = (await page.locator("dl code").first().textContent())?.trim() ?? "";
+  expect(taylorId).not.toBe(averyId);
+
+  // Wrong-role action denial: submitting stale applicant action while signed in as Landlord returns 403 Access denied
+  const actionResponsePromise = staleApplicantTab.waitForResponse(
+    (res) => res.request().method() === "POST" && res.url().includes("/workspace/applicant")
+  );
+  await staleApplicantTab.getByRole("button", { name: "Mark workspace tour incomplete" }).click();
+  const actionResponse = await actionResponsePromise;
+  expect(actionResponse.status()).toBe(403);
+  await expect(staleApplicantTab.getByRole("heading", { name: "Access denied" })).toBeVisible();
+  await staleApplicantTab.close();
+
+  // Wrong-role page read: Landlord accessing /workspace/applicant gets 403 Access denied
+  const landlordDeniedResponse = await page.goto("/workspace/applicant");
+  expect(landlordDeniedResponse?.status()).toBe(403);
+  await expect(page.getByRole("heading", { name: "Access denied" })).toBeVisible();
+
+  // Open Landlord protected workspace via /account link and toggle tour state
+  await page.goto("/account");
+  await page.getByRole("link", { name: "Open protected landlord workspace" }).click();
+  await expect(page).toHaveURL(/\/workspace\/landlord/, { timeout: 15_000 });
+  await expect(page.getByRole("heading", { name: "Landlord sandbox workspace" })).toBeVisible();
+  await expect(page.getByText(taylorId).first()).toBeVisible();
+  await expect(page.getByTestId("workspace-tour-status")).toHaveText("Not completed");
+
+  await page.getByRole("button", { name: "Mark workspace tour complete" }).click();
+  await expect(page).toHaveURL(/\/workspace\/landlord\?notice=tour-completed/, { timeout: 15_000 });
+  await expect(page.getByTestId("workspace-tour-status")).toHaveText("Completed");
+
+  await page.getByRole("button", { name: "Mark workspace tour incomplete" }).click();
+  await expect(page).toHaveURL(/\/workspace\/landlord\?notice=tour-reset/, { timeout: 15_000 });
+  await expect(page.getByTestId("workspace-tour-status")).toHaveText("Not completed");
+
+  // 6. Stale same-role form submission after signing out & enrolling a fresh Landlord preserves active workspace state
+  const staleLandlordTab = await page.context().newPage();
+  await staleLandlordTab.goto("/workspace/landlord");
+  await expect(staleLandlordTab.getByRole("button", { name: "Mark workspace tour complete" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/sign-in\?reason=signed-out/, { timeout: 15_000 });
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("taylor-chen");
+  await page.getByRole("button", { name: "Google · Demo" }).click();
+  await page.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+
+  await staleLandlordTab.getByRole("button", { name: "Mark workspace tour complete" }).click();
+  await expect(staleLandlordTab).toHaveURL(/\/workspace\/landlord\?notice=stale-session/, { timeout: 15_000 });
+  await expect(staleLandlordTab.getByText(/earlier or signed-out session/i)).toBeVisible();
+  await expect(staleLandlordTab.getByTestId("workspace-tour-status")).toHaveText("Not completed");
+  await staleLandlordTab.close();
+
+  // 7. Privacy disclosure and anonymous draft separation remain intact
+  await page.goto("/privacy");
+  await expect(page.getByText(/account_workspace_state/i)).toBeVisible();
+
+  await page.goto("/applicant/new-application");
+  await expect(page.getByText("Sample agency Harbor County")).toBeVisible();
+  await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");
+});

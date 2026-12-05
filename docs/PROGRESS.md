@@ -2,14 +2,51 @@
 
 ## Checkout and active phase
 
-On December 5, 2026, local `master` holds two owner-authorized Git checkpoints ahead of baseline `50bdbb2`:
+On December 5, 2026, local `master` holds owner-authorized unpushed checkpoints ahead of baseline `50bdbb2`:
 
-- `19e3ee9`: **Complete Phase 2 discovery, screening, drafts, and layout fixes** (33 files, standalone build/lint/typecheck/tests verified before checkpoint).
-- `c26eebc`: **Implement Phase 3A sandbox accounts and session lifecycle** (14 files, preserving the Phase 3A onboarding and lifecycle fixes before Phase 3B).
+- `19e3ee9`: **Complete Phase 2 discovery, screening, drafts, and layout fixes**.
+- `c26eebc`: **Implement Phase 3A sandbox accounts and session lifecycle**.
+- `d956afa`: **Implement Phase 3B returning sandbox sign-in**.
 
-The local checkpoint following `c26eebc` implements **Phase 3B — Returning sandbox sign-in**. No commits were pushed. [Handover](HANDOVER.md)
+The local checkpoint following `d956afa` implements **Phase 3C — Protected sandbox workspaces**. No commits were pushed. [Handover](HANDOVER.md)
 
-## Implemented in Phase 3B
+## Implemented in Phase 3C
+
+- **Protected applicant and landlord workspaces (`next.config.ts`, `src/app/workspace/`, `src/features/accounts/workspace-views.tsx`)**: Enabled `experimental.authInterrupts` and added dynamic role-protected routes `/workspace/applicant` and `/workspace/landlord` (plus `/workspace` role-redirect index and custom HTTP 403 `Access denied` boundary at `src/app/workspace/forbidden.tsx`) built from one shared parameterized `ProtectedWorkspaceView` component. Kept existing public demo portals (`/applicant`, `/landlord`, `/support`, `/agency`, `/platform`, `/demo-portals`) openly browsable.
+- **Role enforcement on reads and Server Actions (`src/features/accounts/session.ts`, `src/features/accounts/actions.ts`, `src/app/account/page.tsx`, `src/features/accounts/auth-views.tsx`)**: Added `requireSandboxRole` reusing `requireSandboxAccount` / `resolveSession`, redirecting signed-out users to `/sign-in?reason=signin-required` and invoking `forbidden()` (HTTP 403) when signed in with the wrong role. Added shared server helper `toggleWorkspaceTourForRole` backing `toggleApplicantWorkspaceTour` and `toggleLandlordWorkspaceTour`, enforcing session lookup, expected role, and `sessionId` binding on every toggle while keeping `/account` and active-session `/sign-in`/`/register` cards linked to `/workspace/${account.role}`.
+- **Per-account SQLite workspace state & privacy copy (`src/features/accounts/config.ts`, `src/features/accounts/store.ts`, `src/components/public-page.tsx`)**: Added `account_workspace_state` table keyed by `account_id`, plus `getWorkspaceState` and transactional `toggleWorkspaceTour` in SQLite (evaluating session, role, and stale-session binding inside `BEGIN IMMEDIATE`, storing per-account `"Workspace tour complete"` boolean + UTC `updated_at`, and leaving `hb_draft_session` drafts separate). Updated `/privacy` and `/demo-portals` copy.
+
+## Phase 3C validation evidence (Agent-reported, post-edit)
+
+All checks below ran after the final Phase 3C code and test edits, with Playwright run from a fresh `.next/dev` server and isolated database `.housingbridge/e2e-drafts.sqlite`:
+
+- `pnpm lint`: passed (exit code 0; 0 errors, 0 warnings).
+- `pnpm typecheck`: passed (exit code 0).
+- `pnpm test` (`vitest run`): passed (exit code 0; **4 test files, 19 passed** in `3.91s`, adding role boundary denial on reads and toggles, per-account persistence and reset, isolation between same-role accounts, return-key preservation, stale/malformed `sessionId` protection, and `hb_draft_session` isolation in `tests/unit/accounts.test.ts`).
+- `pnpm build` (`next build`): passed (exit code 0; Next.js 16.4.6 Turbopack with `authInterrupts`, `66` static/SSG paths plus dynamic `/[role]/[[...section]]`, `/account`, `/workspace`, `/workspace/applicant`, and `/workspace/landlord`).
+- `pnpm test:e2e` (`playwright test`): passed (exit code 0; **12/12 Chromium tests passed in `4.3m`**), verifying signed-out workspace redirect to `/sign-in`, open `/applicant` and `/landlord` demo portals, `/account` workspace links, reversible `"Workspace tour complete"` persistence for both roles, wrong-role HTTP `403` `"Access denied"` on both page reads and stale cross-role Server Action submission, two-context isolation between `avery-morgan` and `jordan-lee` (`Applicant`), stale same-role form protection, `/privacy` disclosure, and preserved anonymous drafts (`months=3`).
+
+## Phase 3C independent review
+
+Lint, non-incremental typecheck, 19 unit tests, the production build, and all 12 Chromium tests passed. Chromium took 3.9 minutes on a fresh development server with isolated account and draft SQLite files. The browser suite confirmed signed-out redirects, both wrong-role page denials, a wrong-role action denial, per-account persistence, and separation from anonymous drafts.
+
+One correction remains. In two open tabs of the same applicant session, pressing “Mark workspace tour complete” in the first tab saved Completed. Pressing the same labelled control in the second tab reset it to Not completed. The store inverts the current state regardless of which label the user clicked. Save the explicit requested completion state and test repeated submissions from two tabs.
+
+### Phase 3C closeout fix (Agent-reported, post-edit)
+
+- **Idempotent target-state workspace saves (`src/features/accounts/workspace-views.tsx`, `src/features/accounts/actions.ts`, `src/features/accounts/store.ts`)**: Replaced blind toggle inversion with explicit `completed` form target values (`"true"` for `"Mark workspace tour complete"`, `"false"` for `"Mark workspace tour incomplete"`) validated and persisted via transactional `setWorkspaceTour(token, expectedRole, expectedSessionId, completed)`. Repeated submissions from another tab requesting the same state keep the existing saved completion state and timestamp intact while preserving server-side session lookup, role enforcement, invalid-input rejection, and stale `sessionId` protection.
+- **Post-edit validation results (verified December 5, 2026)**:
+  - `pnpm lint`: passed (exit code 0; 0 errors, 0 warnings).
+  - `pnpm typecheck`: passed (exit code 0).
+  - `pnpm test` (`vitest run`): passed (exit code 0; **4 test files, 19 passed** in `3.26s`, updated `tests/unit/accounts.test.ts` for explicit boolean `setWorkspaceTour`, non-boolean rejection, and idempotent repeats in both directions).
+  - `pnpm build` (`next build`): passed (exit code 0; Next.js 16.4.6 Turbopack with `authInterrupts`, `66` static/SSG paths plus dynamic `/[role]/[[...section]]`, `/account`, `/workspace`, `/workspace/applicant`, and `/workspace/landlord`).
+  - `pnpm exec playwright test -g "protected applicant and landlord workspaces" --reporter=list`: passed (exit code 0; **1/1 filtered workspace test passed in `1.4m`** from a fresh `.next/dev` server on isolated `.housingbridge/e2e-drafts.sqlite`, covering two-tab idempotent repeats for both `"Mark workspace tour complete"` and `"Mark workspace tour incomplete"` alongside role denials, same-role isolation, stale sessions, and anonymous draft separation).
+
+### Independent verification of the Phase 3C closeout
+
+Lint, non-incremental typecheck, all 19 unit tests, the production build, and the focused Chromium workspace test passed. The focused run used isolated account and draft SQLite files and verified that both same-session two-tab repeats preserve the chosen tour state and original timestamp. It also covered role denials, stale sessions, per-account isolation, and draft separation. The earlier 12-test browser run passed before this fix. The other 11 browser tests were outside the focused rerun. The two-tab finding is closed.
+
+## Implemented in Phase 3B (`d956afa`)
 
 - **Digest-only single-use return keys (`src/features/accounts/config.ts`, `src/features/accounts/store.ts`)**: Added `account_return_keys` in SQLite storing only the SHA-256 `key_hash`, issuance/expiry (`7d` default via `accountReturnKeyLifetime`), consumption, and revocation metadata alongside `generateReturnKey()`, `issueReturnKey()`, `hasActiveReturnKey()`, and `consumeReturnKey()`. Issuing a replacement key atomically revokes prior unused keys for that account and enforces the active `sessionId` binding; consuming a key atomically validates hash/expiry/unused state, marks `consumed_at`, and starts a fresh revocable `account_sessions` row without exposing raw keys in SQLite or URLs.
 - **Explicit separation of fresh enrolment vs returning sign-in (`src/features/accounts/actions.ts`, `src/features/accounts/return-key-views.tsx`, `src/features/accounts/auth-views.tsx`, `src/app/account/page.tsx`, `src/components/demo.tsx`)**: Kept fresh enrolment (`Start fresh sample account` / `Create fresh sample account`) separate from `Return to an existing sample account` (`ReturnKeySignIn` on `/sign-in`). Added `ReturnKeyIssuer` on `/account` so signed-in users can issue or replace a key shown once in memory (disappearing on reload), return after signing out to the exact same `account.id` and simulated verification progress (`?notice=returned`), receive a generic error (`"Invalid or already-used sandbox return key."`) on revoked/used/invalid/account-ID inputs, and block silent active-session overwrites (`?reason=active-session`) without consuming submitted keys.

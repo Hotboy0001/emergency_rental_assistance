@@ -171,6 +171,9 @@ export default async function AccountPage({
               Sign out
             </button>
           </form>
+          <Link className="button secondary" href={`/workspace/${account.role}`}>
+            Open protected {preset.roleLabel.toLowerCase()} workspace
+          </Link>
           <Link className="button secondary" href={`/${account.role}`}>
             Open {preset.roleLabel.toLowerCase()} demo portal
           </Link>

@@ -1,0 +1,200 @@
+import { cookies } from "next/headers";
+import Link from "next/link";
+import { forbidden, redirect } from "next/navigation";
+import {
+  signOutAccount,
+  toggleApplicantWorkspaceTour,
+  toggleLandlordWorkspaceTour,
+} from "./actions";
+import { accountCookie, accountPresets, type AccountRole } from "./config";
+import { requireSandboxRole } from "./session";
+import { accountStore } from "./store";
+
+const noticeMessages: Record<string, string> = {
+  "tour-completed": "Workspace tour complete saved for your synthetic sandbox account.",
+  "tour-reset": "Workspace tour status reset to incomplete for your synthetic sandbox account.",
+  "stale-session":
+    "That form came from an earlier or signed-out session. Your workspace state and current session were not changed.",
+};
+
+const workspaceSpecs: Record<
+  AccountRole,
+  {
+    eyebrow: string;
+    title: string;
+    summary: string;
+    checklist: readonly string[];
+    demoPortalHref: string;
+    demoPortalLabel: string;
+    secondaryHref: string;
+    secondaryLabel: string;
+    toggleAction: (formData: FormData) => Promise<void>;
+  }
+> = {
+  applicant: {
+    eyebrow: "Protected applicant workspace",
+    title: "Applicant sandbox workspace",
+    summary:
+      "Server-protected workspace for signed-in synthetic applicant accounts. Anonymous application drafts remain separate in their own browser draft session.",
+    checklist: [
+      "Verify sample email and phone channels from your account page",
+      "Search fictional assistance programmes before starting an anonymous demo draft",
+      "Confirm anonymous draft storage (hb_draft_session) remains independent of your account",
+    ],
+    demoPortalHref: "/applicant",
+    demoPortalLabel: "Open applicant demo portal",
+    secondaryHref: "/applicant/new-application",
+    secondaryLabel: "Open anonymous draft workspace",
+    toggleAction: toggleApplicantWorkspaceTour,
+  },
+  landlord: {
+    eyebrow: "Protected landlord workspace",
+    title: "Landlord sandbox workspace",
+    summary:
+      "Server-protected workspace for signed-in synthetic landlord accounts. Synthetic role fixtures stay separated from applicant accounts and anonymous drafts.",
+    checklist: [
+      "Verify sample landlord contact channels from your account page",
+      "Preview synthetic tenant assistance confirmations in the public landlord demo portal",
+      "Confirm role checks keep applicant and landlord workspaces isolated per account",
+    ],
+    demoPortalHref: "/landlord",
+    demoPortalLabel: "Open landlord demo portal",
+    secondaryHref: "/landlord/tenant-assistance-requests",
+    secondaryLabel: "Open synthetic tenant requests",
+    toggleAction: toggleLandlordWorkspaceTour,
+  },
+};
+
+export async function ProtectedWorkspaceView({
+  role,
+  notice,
+}: {
+  role: AccountRole;
+  notice?: string;
+}) {
+  await requireSandboxRole(role);
+  const token = (await cookies()).get(accountCookie)?.value ?? "";
+  const workspaceResult = accountStore().getWorkspaceState(token, role);
+
+  if (!workspaceResult.ok) {
+    if (workspaceResult.reason === "role") {
+      forbidden();
+    }
+    redirect("/sign-in?reason=signin-required");
+  }
+
+  const { account, session, state } = workspaceResult;
+  const spec = workspaceSpecs[role];
+  const preset = accountPresets[account.presetId];
+  const noticeText = notice && Object.hasOwn(noticeMessages, notice) ? noticeMessages[notice] : "";
+
+  return (
+    <div className="container narrow page stack">
+      <div className="split">
+        <div>
+          <p className="eyebrow">{spec.eyebrow}</p>
+          <h1>{spec.title}</h1>
+        </div>
+        <span className="badge">{preset.roleLabel}</span>
+      </div>
+
+      {noticeText && (
+        <div
+          className={notice === "stale-session" ? "alert-banner" : "status-banner"}
+          role="status"
+        >
+          {noticeText}
+        </div>
+      )}
+
+      <div className="notice-banner" role="note">
+        <strong>Synthetic role-protected workspace:</strong> Account identity (<code>{account.id}</code>) and
+        role (<code>{account.role}</code>) are resolved on the server from your active{" "}
+        <code>hb_account_session</code> cookie. Anonymous drafts remain separate under{" "}
+        <code>hb_draft_session</code>.
+      </div>
+
+      <section className="card stack">
+        <div className="split">
+          <h2>Signed-in {preset.roleLabel.toLowerCase()} account</h2>
+          <Link href="/account">Account overview</Link>
+        </div>
+        <p>{spec.summary}</p>
+        <dl className="meta-list">
+          <div>
+            <dt>Account name</dt>
+            <dd>{account.displayName}</dd>
+          </div>
+          <div>
+            <dt>Server-generated account ID</dt>
+            <dd>
+              <code>{account.id}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>Server-resolved role</dt>
+            <dd>{preset.roleLabel}</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section className="card stack" aria-labelledby="workspace-tour-heading">
+        <div className="split">
+          <h2 id="workspace-tour-heading">Workspace tour checklist</h2>
+          <span
+            className={`badge ${state.tourComplete ? "status-open" : "status-limited"}`}
+            data-testid="workspace-tour-badge"
+          >
+            {state.tourComplete ? "Workspace tour complete" : "Tour incomplete"}
+          </span>
+        </div>
+        <ol className="flow">
+          {spec.checklist.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ol>
+        <dl className="meta-list">
+          <div>
+            <dt>Workspace tour status</dt>
+            <dd data-testid="workspace-tour-status">
+              {state.tourComplete ? "Completed" : "Not completed"}
+            </dd>
+          </div>
+          <div>
+            <dt>Last updated (UTC)</dt>
+            <dd>
+              <code data-testid="workspace-tour-updated">{state.updatedAt ?? "Not updated yet"}</code>
+            </dd>
+          </div>
+        </dl>
+        <form action={spec.toggleAction}>
+          <input type="hidden" name="sessionId" value={session.sessionId} />
+          <input type="hidden" name="completed" value={state.tourComplete ? "false" : "true"} />
+          <button className="button" type="submit">
+            {state.tourComplete ? "Mark workspace tour incomplete" : "Mark workspace tour complete"}
+          </button>
+        </form>
+      </section>
+
+      <section className="card stack">
+        <h2>Related sandbox links</h2>
+        <div className="actions">
+          <Link className="button secondary" href={spec.demoPortalHref}>
+            {spec.demoPortalLabel}
+          </Link>
+          <Link className="button secondary" href={spec.secondaryHref}>
+            {spec.secondaryLabel}
+          </Link>
+          <Link href="/account">Back to sandbox account</Link>
+          <form action={signOutAccount}>
+            <input type="hidden" name="sessionId" value={session.sessionId} />
+            <input type="hidden" name="returnTo" value={`/workspace/${role}`} />
+            <button className="button secondary" type="submit">
+              Sign out
+            </button>
+          </form>
+        </div>
+      </section>
+    </div>
+  );
+}

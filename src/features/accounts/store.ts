@@ -11,9 +11,11 @@ import {
   isReturnKeyFormat,
   normalizeReturnKey,
   type AccountPresetId,
+  type AccountRole,
   type AuthProviderId,
   type SandboxAccount,
   type SandboxSessionInfo,
+  type SandboxWorkspaceState,
 } from "./config";
 
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -65,6 +67,24 @@ export type ConsumeReturnKeyOutcome =
     }
   | { ok: false };
 
+export type WorkspaceReadOutcome =
+  | {
+      ok: true;
+      account: SandboxAccount;
+      session: { sessionId: string; createdAt: string; expiresAt: number };
+      state: SandboxWorkspaceState;
+    }
+  | { ok: false; reason: "session" | "role" };
+
+export type WorkspaceToggleOutcome =
+  | {
+      ok: true;
+      account: SandboxAccount;
+      session: { sessionId: string; createdAt: string; expiresAt: number };
+      state: SandboxWorkspaceState;
+    }
+  | { ok: false; reason: "session" | "role" | "invalid" | "conflict" };
+
 function generateReturnKey(): string {
   const hex = randomBytes(16).toString("hex").toUpperCase();
   return `HBRK-${hex.slice(0, 8)}-${hex.slice(8, 16)}-${hex.slice(16, 24)}-${hex.slice(24, 32)}`;
@@ -111,6 +131,12 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
       expires_at INTEGER NOT NULL,
       consumed_at TEXT,
       revoked_at TEXT,
+      FOREIGN KEY (account_id) REFERENCES sandbox_accounts (id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS account_workspace_state (
+      account_id TEXT PRIMARY KEY,
+      tour_complete INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
       FOREIGN KEY (account_id) REFERENCES sandbox_accounts (id) ON DELETE CASCADE
     );
   `);
@@ -528,6 +554,99 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     return res.changes > 0 ? "signed-out" : "session";
   }
 
+  function readWorkspaceRow(accountId: string): SandboxWorkspaceState {
+    const row = db
+      .prepare(
+        `
+        SELECT tour_complete, updated_at
+        FROM account_workspace_state
+        WHERE account_id = ?
+      `
+      )
+      .get(accountId) as { tour_complete: number; updated_at: string } | undefined;
+
+    return {
+      tourComplete: Boolean(row?.tour_complete),
+      updatedAt: row?.updated_at ?? null,
+    };
+  }
+
+  function getWorkspaceState(token: unknown, expectedRole: AccountRole): WorkspaceReadOutcome {
+    const resolved = resolveSession(token);
+    if (!resolved) return { ok: false, reason: "session" };
+    if (resolved.account.role !== expectedRole) return { ok: false, reason: "role" };
+
+    return {
+      ok: true,
+      account: resolved.account,
+      session: resolved.session,
+      state: readWorkspaceRow(resolved.account.id),
+    };
+  }
+
+  function setWorkspaceTour(
+    token: unknown,
+    expectedRole: AccountRole,
+    expectedSessionId: unknown,
+    completed: unknown
+  ): WorkspaceToggleOutcome {
+    let nextState: SandboxWorkspaceState = { tourComplete: false, updatedAt: null };
+    let resolved: ResolvedAccountSession | undefined;
+
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const now = nowSeconds();
+      resolved = resolveSession(token, now);
+      if (!resolved) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "session" };
+      }
+      if (resolved.account.role !== expectedRole) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "role" };
+      }
+      if (!isSessionUuid(expectedSessionId) || typeof completed !== "boolean") {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "invalid" };
+      }
+      if (expectedSessionId !== resolved.session.sessionId) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "conflict" };
+      }
+
+      const current = readWorkspaceRow(resolved.account.id);
+      if (current.tourComplete === completed && current.updatedAt !== null) {
+        db.exec("COMMIT");
+        nextState = current;
+      } else {
+        const nowIso = new Date(now * 1000).toISOString();
+
+        db.prepare(
+          `
+          INSERT INTO account_workspace_state (account_id, tour_complete, updated_at)
+          VALUES (?, ?, ?)
+          ON CONFLICT(account_id) DO UPDATE SET
+            tour_complete = excluded.tour_complete,
+            updated_at = excluded.updated_at
+        `
+        ).run(resolved.account.id, completed ? 1 : 0, nowIso);
+
+        db.exec("COMMIT");
+        nextState = { tourComplete: completed, updatedAt: nowIso };
+      }
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+
+    return {
+      ok: true,
+      account: resolved.account,
+      session: resolved.session,
+      state: nextState,
+    };
+  }
+
   return {
     close: () => db.close(),
     enroll,
@@ -541,6 +660,8 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     listSessions,
     revokeSession,
     signOut,
+    getWorkspaceState,
+    setWorkspaceTour,
   };
 }
 

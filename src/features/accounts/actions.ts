@@ -2,12 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import { forbidden, redirect } from "next/navigation";
 import {
   accountCookie,
   accountSessionLifetime,
   isAccountPreset,
   isAuthProvider,
+  type AccountRole,
 } from "./config";
 import { accountStore } from "./store";
 
@@ -17,7 +18,9 @@ type SafeAccountPath =
   | "/verify-email"
   | "/sessions"
   | "/sign-in"
-  | "/register";
+  | "/register"
+  | "/workspace/applicant"
+  | "/workspace/landlord";
 
 function allowlistedNextPath(value: unknown, fallback: SafeAccountPath): SafeAccountPath {
   if (
@@ -26,7 +29,9 @@ function allowlistedNextPath(value: unknown, fallback: SafeAccountPath): SafeAcc
     value === "/verify-email" ||
     value === "/sessions" ||
     value === "/sign-in" ||
-    value === "/register"
+    value === "/register" ||
+    value === "/workspace/applicant" ||
+    value === "/workspace/landlord"
   ) {
     return value;
   }
@@ -218,4 +223,44 @@ export async function signOutAccount(formData: FormData) {
 
   jar.delete(accountCookie);
   redirect("/sign-in?reason=signed-out");
+}
+
+async function toggleWorkspaceTourForRole(expectedRole: AccountRole, formData: FormData) {
+  const jar = await cookies();
+  const token = jar.get(accountCookie)?.value ?? "";
+  const expectedSessionId = formData.get("sessionId");
+  const rawCompleted = formData.get("completed");
+  const targetComplete =
+    rawCompleted === "true" ? true : rawCompleted === "false" ? false : undefined;
+  const workspacePath = `/workspace/${expectedRole}` as const;
+
+  const outcome = accountStore().setWorkspaceTour(
+    token,
+    expectedRole,
+    expectedSessionId,
+    targetComplete
+  );
+  if (!outcome.ok) {
+    if (outcome.reason === "session") {
+      jar.delete(accountCookie);
+      redirect("/sign-in?reason=signin-required");
+    }
+    if (outcome.reason === "role") {
+      forbidden();
+    }
+    // Stale or malformed session binding: leave workspace state, session, and cookie unchanged.
+    redirect(`${workspacePath}?notice=stale-session`);
+  }
+
+  revalidatePath(workspacePath);
+  const notice = outcome.state.tourComplete ? "tour-completed" : "tour-reset";
+  redirect(`${workspacePath}?notice=${notice}`);
+}
+
+export async function toggleApplicantWorkspaceTour(formData: FormData) {
+  await toggleWorkspaceTourForRole("applicant", formData);
+}
+
+export async function toggleLandlordWorkspaceTour(formData: FormData) {
+  await toggleWorkspaceTourForRole("landlord", formData);
 }
