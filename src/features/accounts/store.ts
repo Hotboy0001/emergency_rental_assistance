@@ -3,6 +3,17 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  draftCompletion,
+  isAgency,
+  isUuid,
+  parseExtendedDraft,
+  type Agency,
+  type ApplicantPreset,
+  type IncomeBand,
+  type LandlordPreset,
+} from "../drafts/config";
+import { getProgramById } from "../../lib/programs";
+import {
   accountPresets,
   accountReturnKeyLifetime,
   accountSessionLifetime,
@@ -123,6 +134,38 @@ export type ApplicantIdentityOutcome =
       reason: "session" | "role" | "invalid-session" | "conflict" | "revision-conflict" | "invalid-input";
     };
 
+export type AccountApplicationDraft = {
+  id: string;
+  agency: Agency;
+  revision: number;
+  months: number | null;
+  reason: string | null;
+  householdSize: number | null;
+  incomeBand: IncomeBand | null;
+  rentArrears: number | null;
+  applicantPreset: ApplicantPreset | null;
+  landlordPreset: LandlordPreset | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type AccountDraftOutcome =
+  | {
+      ok: true;
+      account: SandboxAccount;
+      session: { sessionId: string; createdAt: string; expiresAt: number };
+      draft: AccountApplicationDraft | null;
+      completionPercent: number;
+    }
+  | {
+      ok: false;
+      reason: "session" | "role" | "invalid-session" | "conflict" | "revision-conflict" | "invalid-input";
+    };
+
+function isSupportedDraftAgency(value: unknown): value is Agency {
+  return isAgency(value) && Boolean(getProgramById(value)?.draftSupported);
+}
+
 function parseProfileRevision(value: unknown): number | undefined {
   if (typeof value === "number") {
     return Number.isInteger(value) && value >= 0 ? value : undefined;
@@ -211,6 +254,22 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
       document_status TEXT NOT NULL DEFAULT 'incomplete',
       ownership_status TEXT NOT NULL DEFAULT 'incomplete',
       revision INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES sandbox_accounts (id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS account_application_drafts (
+      account_id TEXT PRIMARY KEY,
+      id TEXT NOT NULL UNIQUE,
+      agency TEXT NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 1,
+      months INTEGER,
+      reason TEXT,
+      household_size INTEGER,
+      income_band TEXT,
+      rent_arrears INTEGER,
+      applicant_preset TEXT,
+      landlord_preset TEXT,
+      created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       FOREIGN KEY (account_id) REFERENCES sandbox_accounts (id) ON DELETE CASCADE
     );
@@ -1035,6 +1094,354 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     };
   }
 
+  function draftCompletionPercent(draft: AccountApplicationDraft | null): number {
+    if (!draft) return 0;
+    return draftCompletion({
+      ...draft,
+      declaration: false,
+      status: "draft",
+      confirmationCode: null,
+      submittedAt: null,
+    }).percent;
+  }
+
+  function readAccountDraftRow(accountId: string): AccountApplicationDraft | null {
+    const row = db
+      .prepare(
+        `
+        SELECT
+          id, agency, revision, months, reason, household_size, income_band,
+          rent_arrears, applicant_preset, landlord_preset, created_at, updated_at
+        FROM account_application_drafts
+        WHERE account_id = ?
+      `
+      )
+      .get(accountId) as
+      | {
+          id: string;
+          agency: string;
+          revision: number;
+          months: number | null;
+          reason: string | null;
+          household_size: number | null;
+          income_band: string | null;
+          rent_arrears: number | null;
+          applicant_preset: string | null;
+          landlord_preset: string | null;
+          created_at: string;
+          updated_at: string;
+        }
+      | undefined;
+
+    if (!row || !isSupportedDraftAgency(row.agency)) return null;
+    return {
+      id: row.id,
+      agency: row.agency,
+      revision: row.revision,
+      months: row.months ?? null,
+      reason: row.reason ?? null,
+      householdSize: row.household_size ?? null,
+      incomeBand: (row.income_band as IncomeBand | null) ?? null,
+      rentArrears: row.rent_arrears ?? null,
+      applicantPreset: (row.applicant_preset as ApplicantPreset | null) ?? null,
+      landlordPreset: (row.landlord_preset as LandlordPreset | null) ?? null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  function checkApplicantDraftGuard(
+    token: unknown,
+    expectedSessionId: unknown,
+    now: number
+  ):
+    | { ok: true; resolved: ResolvedAccountSession }
+    | { ok: false; reason: "session" | "role" | "invalid-session" | "conflict" } {
+    const resolved = resolveSession(token, now);
+    if (!resolved) return { ok: false, reason: "session" };
+    if (resolved.account.role !== "applicant") return { ok: false, reason: "role" };
+    if (!isSessionUuid(expectedSessionId)) return { ok: false, reason: "invalid-session" };
+    if (expectedSessionId !== resolved.session.sessionId) return { ok: false, reason: "conflict" };
+    return { ok: true, resolved };
+  }
+
+  function getApplicantAccountDraft(token: unknown): AccountDraftOutcome {
+    const resolved = resolveSession(token);
+    if (!resolved) return { ok: false, reason: "session" };
+    if (resolved.account.role !== "applicant") return { ok: false, reason: "role" };
+
+    const draft = readAccountDraftRow(resolved.account.id);
+    return {
+      ok: true,
+      account: resolved.account,
+      session: resolved.session,
+      draft,
+      completionPercent: draftCompletionPercent(draft),
+    };
+  }
+
+  function startApplicantAccountDraft(
+    token: unknown,
+    expectedSessionId: unknown,
+    agency: unknown
+  ): AccountDraftOutcome {
+    let resolved: ResolvedAccountSession | undefined;
+    let draft: AccountApplicationDraft | null = null;
+
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const now = nowSeconds();
+      const guard = checkApplicantDraftGuard(token, expectedSessionId, now);
+      if (!guard.ok) {
+        db.exec("ROLLBACK");
+        return guard;
+      }
+      resolved = guard.resolved;
+
+      const existing = readAccountDraftRow(resolved.account.id);
+      if (existing) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "revision-conflict" };
+      }
+      if (!isSupportedDraftAgency(agency)) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "invalid-input" };
+      }
+
+      const id = randomUUID();
+      const nowIso = new Date(now * 1000).toISOString();
+      db.prepare(
+        `
+        INSERT INTO account_application_drafts (
+          account_id, id, agency, revision, months, reason,
+          household_size, income_band, rent_arrears, applicant_preset, landlord_preset,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, 1, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?, ?)
+      `
+      ).run(resolved.account.id, id, agency, nowIso, nowIso);
+
+      db.exec("COMMIT");
+      draft = {
+        id,
+        agency,
+        revision: 1,
+        months: null,
+        reason: null,
+        householdSize: null,
+        incomeBand: null,
+        rentArrears: null,
+        applicantPreset: null,
+        landlordPreset: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+
+    return {
+      ok: true,
+      account: resolved.account,
+      session: resolved.session,
+      draft,
+      completionPercent: draftCompletionPercent(draft),
+    };
+  }
+
+  function saveApplicantAccountDraft(
+    token: unknown,
+    expectedSessionId: unknown,
+    input: {
+      expectedDraftId: unknown;
+      expectedAgency: unknown;
+      expectedRevision: unknown;
+      months: unknown;
+      reason: unknown;
+      householdSize: unknown;
+      incomeBand: unknown;
+      rentArrears: unknown;
+      applicantPreset: unknown;
+      landlordPreset: unknown;
+    }
+  ): AccountDraftOutcome {
+    const expectedRevision = parseProfileRevision(input.expectedRevision);
+    let resolved: ResolvedAccountSession | undefined;
+    let draft: AccountApplicationDraft | null = null;
+
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const now = nowSeconds();
+      const guard = checkApplicantDraftGuard(token, expectedSessionId, now);
+      if (!guard.ok) {
+        db.exec("ROLLBACK");
+        return guard;
+      }
+      resolved = guard.resolved;
+
+      const current = readAccountDraftRow(resolved.account.id);
+      if (
+        !current ||
+        !isUuid(input.expectedDraftId) ||
+        !isSupportedDraftAgency(input.expectedAgency) ||
+        expectedRevision === undefined ||
+        expectedRevision < 1 ||
+        current.id !== input.expectedDraftId ||
+        current.agency !== input.expectedAgency ||
+        current.revision !== expectedRevision
+      ) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "revision-conflict" };
+      }
+
+      const parsed = parseExtendedDraft(current.agency, {
+        months: input.months,
+        reason: input.reason,
+        householdSize: input.householdSize,
+        incomeBand: input.incomeBand,
+        rentArrears: input.rentArrears,
+        applicantPreset: input.applicantPreset,
+        landlordPreset: input.landlordPreset,
+        declaration: false,
+      });
+      if (!parsed) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "invalid-input" };
+      }
+
+      const nextRevision = current.revision + 1;
+      const nowIso = new Date(now * 1000).toISOString();
+      const updated = db
+        .prepare(
+          `
+          UPDATE account_application_drafts
+          SET
+            revision = ?,
+            months = ?,
+            reason = ?,
+            household_size = ?,
+            income_band = ?,
+            rent_arrears = ?,
+            applicant_preset = ?,
+            landlord_preset = ?,
+            updated_at = ?
+          WHERE account_id = ? AND id = ? AND agency = ? AND revision = ?
+        `
+        )
+        .run(
+          nextRevision,
+          parsed.months,
+          parsed.reason,
+          parsed.householdSize ?? null,
+          parsed.incomeBand ?? null,
+          parsed.rentArrears ?? null,
+          parsed.applicantPreset ?? null,
+          parsed.landlordPreset ?? null,
+          nowIso,
+          resolved.account.id,
+          current.id,
+          current.agency,
+          current.revision
+        );
+
+      if (updated.changes !== 1) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "revision-conflict" };
+      }
+
+      db.exec("COMMIT");
+      draft = {
+        ...current,
+        revision: nextRevision,
+        months: parsed.months,
+        reason: parsed.reason,
+        householdSize: parsed.householdSize ?? null,
+        incomeBand: parsed.incomeBand ?? null,
+        rentArrears: parsed.rentArrears ?? null,
+        applicantPreset: parsed.applicantPreset ?? null,
+        landlordPreset: parsed.landlordPreset ?? null,
+        updatedAt: nowIso,
+      };
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+
+    return {
+      ok: true,
+      account: resolved.account,
+      session: resolved.session,
+      draft,
+      completionPercent: draftCompletionPercent(draft),
+    };
+  }
+
+  function resetApplicantAccountDraft(
+    token: unknown,
+    expectedSessionId: unknown,
+    input: {
+      expectedDraftId: unknown;
+      expectedAgency: unknown;
+      expectedRevision: unknown;
+    }
+  ): AccountDraftOutcome {
+    const expectedRevision = parseProfileRevision(input.expectedRevision);
+    let resolved: ResolvedAccountSession | undefined;
+
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const now = nowSeconds();
+      const guard = checkApplicantDraftGuard(token, expectedSessionId, now);
+      if (!guard.ok) {
+        db.exec("ROLLBACK");
+        return guard;
+      }
+      resolved = guard.resolved;
+
+      const current = readAccountDraftRow(resolved.account.id);
+      if (
+        !current ||
+        !isUuid(input.expectedDraftId) ||
+        !isSupportedDraftAgency(input.expectedAgency) ||
+        expectedRevision === undefined ||
+        expectedRevision < 1 ||
+        current.id !== input.expectedDraftId ||
+        current.agency !== input.expectedAgency ||
+        current.revision !== expectedRevision
+      ) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "revision-conflict" };
+      }
+
+      const deleted = db
+        .prepare(
+          `
+          DELETE FROM account_application_drafts
+          WHERE account_id = ? AND id = ? AND agency = ? AND revision = ?
+        `
+        )
+        .run(resolved.account.id, current.id, current.agency, current.revision);
+
+      if (deleted.changes !== 1) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "revision-conflict" };
+      }
+
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+
+    return {
+      ok: true,
+      account: resolved.account,
+      session: resolved.session,
+      draft: null,
+      completionPercent: 0,
+    };
+  }
+
   return {
     close: () => db.close(),
     enroll,
@@ -1054,6 +1461,10 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     saveApplicantProfile,
     getApplicantIdentityVerification,
     saveApplicantIdentityVerification,
+    getApplicantAccountDraft,
+    startApplicantAccountDraft,
+    saveApplicantAccountDraft,
+    resetApplicantAccountDraft,
   };
 }
 

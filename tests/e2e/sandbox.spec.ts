@@ -1491,3 +1491,238 @@ test("protected simulated identity verification persists scenarios across reload
   await expect(page.getByText("Sample agency Harbor County")).toBeVisible();
   await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");
 });
+
+test("protected applicant draft saves sample details per agency, handles two-tab conflicts, resumes via return key, denies landlords, and isolates accounts and anonymous drafts", async ({
+  browser,
+  page,
+}) => {
+  test.setTimeout(180_000);
+
+  // 1. Signed-out visitor visiting protected draft redirects to sign-in
+  await page.goto("/workspace/applicant/draft");
+  await expect(page).toHaveURL(/\/sign-in\?reason=signin-required/, { timeout: 15_000 });
+  await expect(page.getByText(/Sign in required/i)).toBeVisible();
+
+  // 2. Keep an anonymous draft session separate at /applicant/new-application
+  await page.goto("/applicant/new-application");
+  await page.getByLabel("Sample agency").selectOption("harbor");
+  await page.getByRole("button", { name: "Start a demo draft" }).click();
+  await page.getByLabel("Months of outstanding rent").selectOption("3");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible({ timeout: 15_000 });
+
+  // 3. Enroll Avery (Applicant), issue a return key for resume test, then open protected draft from workspace
+  await page.goto("/sign-in");
+  await expect(page.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+  await page.getByRole("button", { name: "Google · Demo" }).click();
+  await page.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+
+  await page.getByRole("button", { name: "Generate sandbox return key" }).click();
+  const averyReturnKey =
+    (await page.getByTestId("issued-return-key").textContent())?.trim() ?? "";
+  expect(averyReturnKey).toMatch(/^HBRK-/);
+
+  await page.getByRole("link", { name: "Open protected applicant workspace" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant/, { timeout: 15_000 });
+  await expect(page.getByTestId("workspace-draft-status")).toHaveText("Not started");
+  await page.getByRole("link", { name: "Open protected draft workspace" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft/, { timeout: 15_000 });
+
+  // Waitlist/closed programmes (Mesa Verde, Bayview) are excluded; choose Cedar City and start draft
+  await expect(
+    page.locator('#protected-draft-agency option[value="mesa"]')
+  ).toHaveCount(0);
+  await expect(
+    page.locator('#protected-draft-agency option[value="bayview"]')
+  ).toHaveCount(0);
+  await page.getByLabel("Supported fictional programme", { exact: true }).selectOption("cedar");
+  await page.getByRole("button", { name: "Start protected sample draft" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft\?notice=started/, {
+    timeout: 15_000,
+  });
+  await expect(page.getByTestId("account-draft-agency")).toHaveText("Cedar City");
+  await expect(page.getByTestId("account-draft-revision")).toHaveText("v1");
+  await expect(page.locator("#acct-draft-months option")).toHaveCount(4); // unset + 1..3
+  await expect(page.locator("#acct-draft-reason option")).toHaveCount(2); // unset + lost-income
+  const averyDraftId = (await page.getByTestId("account-draft-id").textContent())?.trim() ?? "";
+  expect(averyDraftId).toMatch(/^[0-9a-f-]{36}$/i);
+
+  // Two-tab concurrency guard: open Tab B at v1 before Tab A saves
+  const tabB = await page.context().newPage();
+  await tabB.goto("/workspace/applicant/draft");
+  await expect(tabB.getByTestId("account-draft-revision")).toHaveText("v1");
+
+  // Save in Tab A -> v2
+  await page.getByLabel("Sample household size").selectOption("2");
+  await page.getByLabel("Months of outstanding rent").selectOption("2");
+  await page.getByLabel("Reason for requesting help").selectOption("lost-income");
+  await page.getByLabel("Sample past-due rent balance (USD, 0–25,000)").fill("1800");
+  await page.getByRole("button", { name: "Save protected draft" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft\?notice=saved/, { timeout: 15_000 });
+  await expect(page.getByTestId("account-draft-revision")).toHaveText("v2");
+
+  // Submitting older v1 form from Tab B shows conflict and preserves Tab A's v2 save
+  await tabB.getByLabel("Months of outstanding rent").selectOption("3");
+  await tabB.getByLabel("Sample past-due rent balance (USD, 0–25,000)").fill("900");
+  await tabB.getByRole("button", { name: "Save protected draft" }).click();
+  await expect(tabB).toHaveURL(/\/workspace\/applicant\/draft\?notice=conflict/, {
+    timeout: 15_000,
+  });
+  await expect(tabB.getByText(/changed in another tab/i)).toBeVisible();
+  await expect(tabB.getByTestId("account-draft-revision")).toHaveText("v2");
+  await expect(tabB.getByLabel("Sample household size")).toHaveValue("2");
+  await expect(tabB.getByLabel("Months of outstanding rent")).toHaveValue("2");
+  await expect(tabB.getByLabel("Sample past-due rent balance (USD, 0–25,000)")).toHaveValue("1800");
+
+  // Reload Tab A -> confirm v2 data survived
+  await page.reload();
+  await expect(page.getByTestId("account-draft-revision")).toHaveText("v2");
+  await expect(page.getByLabel("Sample household size")).toHaveValue("2");
+  await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("2");
+  await expect(page.getByLabel("Sample past-due rent balance (USD, 0–25,000)")).toHaveValue("1800");
+
+  // Refresh Tab B to v2, update income band & arrears -> v3, keeping earlier fields intact
+  await tabB.goto("/workspace/applicant/draft");
+  await expect(tabB.getByTestId("account-draft-revision")).toHaveText("v2");
+  await tabB.getByLabel("Synthetic monthly household income").selectOption("under-2000");
+  await tabB.getByLabel("Sample past-due rent balance (USD, 0–25,000)").fill("2100");
+  await tabB.getByRole("button", { name: "Save protected draft" }).click();
+  await expect(tabB).toHaveURL(/\/workspace\/applicant\/draft\?notice=saved/, { timeout: 15_000 });
+  await expect(tabB.getByTestId("account-draft-revision")).toHaveText("v3");
+  await expect(tabB.getByLabel("Sample household size")).toHaveValue("2");
+  await expect(tabB.getByLabel("Months of outstanding rent")).toHaveValue("2");
+  await expect(tabB.getByLabel("Synthetic monthly household income")).toHaveValue("under-2000");
+  await expect(tabB.getByLabel("Sample past-due rent balance (USD, 0–25,000)")).toHaveValue("2100");
+  await tabB.close();
+
+  // 4. Sign out and resume exact Cedar City v3 draft via sandbox return key
+  await page.reload();
+  await expect(page.getByTestId("account-draft-revision")).toHaveText("v3");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/sign-in\?reason=signed-out/, { timeout: 15_000 });
+
+  await page.goto("/workspace/applicant/draft");
+  await expect(page).toHaveURL(/\/sign-in\?reason=signin-required/, { timeout: 15_000 });
+
+  await page.getByLabel("Sandbox return key").fill(averyReturnKey);
+  await page.getByRole("button", { name: "Return with sandbox key" }).click();
+  await expect(page).toHaveURL(/\/account\?notice=returned/, { timeout: 15_000 });
+
+  await page.getByRole("link", { name: "Open protected applicant workspace" }).click();
+  await expect(page.getByTestId("workspace-draft-status")).toHaveText(/Cedar City · \d+%/);
+  await page.getByRole("link", { name: "Open protected draft workspace" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft/, { timeout: 15_000 });
+  await expect(page.getByTestId("account-draft-id")).toHaveText(averyDraftId);
+  await expect(page.getByTestId("account-draft-revision")).toHaveText("v3");
+  await expect(page.getByLabel("Sample household size")).toHaveValue("2");
+  await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("2");
+  await expect(page.getByLabel("Synthetic monthly household income")).toHaveValue("under-2000");
+  await expect(page.getByLabel("Sample past-due rent balance (USD, 0–25,000)")).toHaveValue("2100");
+
+  // 5. Isolation between two applicant accounts (Jordan Lee starts Oakridge separately)
+  const jordanContext = await browser.newContext();
+  try {
+    const jordanPage = await jordanContext.newPage();
+    await jordanPage.goto("/sign-in");
+    await expect(jordanPage.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+    await jordanPage.getByRole("button", { name: "Continue past demo check" }).click();
+    await jordanPage.getByLabel("Synthetic account preset").selectOption("jordan-lee");
+    await jordanPage.getByRole("button", { name: "Login.gov · Demo" }).click();
+    await jordanPage.getByRole("button", { name: "Start fresh sample account" }).click();
+    await expect(jordanPage).toHaveURL(/\/account/, { timeout: 15_000 });
+
+    await jordanPage.goto("/workspace/applicant/draft");
+    await expect(
+      jordanPage.getByRole("heading", { name: "Choose a supported fictional programme" })
+    ).toBeVisible();
+    await jordanPage
+      .getByLabel("Supported fictional programme", { exact: true })
+      .selectOption("oakridge");
+    await jordanPage.getByRole("button", { name: "Start protected sample draft" }).click();
+    await expect(jordanPage.getByTestId("account-draft-agency")).toHaveText("Oakridge County");
+    const jordanDraftId =
+      (await jordanPage.getByTestId("account-draft-id").textContent())?.trim() ?? "";
+    expect(jordanDraftId).not.toBe(averyDraftId);
+
+    await jordanPage.getByLabel("Months of outstanding rent").selectOption("4");
+    await jordanPage.getByLabel("Reason for requesting help").selectOption("unexpected-expense");
+    await jordanPage.getByRole("button", { name: "Save protected draft" }).click();
+    await expect(jordanPage.getByTestId("account-draft-revision")).toHaveText("v2");
+  } finally {
+    await jordanContext.close();
+  }
+
+  // Avery's Cedar City v3 draft remains untouched
+  await page.reload();
+  await expect(page.getByTestId("account-draft-id")).toHaveText(averyDraftId);
+  await expect(page.getByTestId("account-draft-agency")).toHaveText("Cedar City");
+  await expect(page.getByTestId("account-draft-revision")).toHaveText("v3");
+
+  // Open stale draft tabs before signing out to Landlord & fresh Avery
+  const staleLandlordActionTab = await page.context().newPage();
+  await staleLandlordActionTab.goto("/workspace/applicant/draft");
+  await expect(staleLandlordActionTab.getByRole("button", { name: "Save protected draft" })).toBeVisible();
+
+  const staleSameRoleTab = await page.context().newPage();
+  await staleSameRoleTab.goto("/workspace/applicant/draft");
+  await expect(staleSameRoleTab.getByRole("button", { name: "Save protected draft" })).toBeVisible();
+
+  // 6. Enroll Taylor (Landlord), verify 403 Access denied on draft page & POST action
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/sign-in\?reason=signed-out/, { timeout: 15_000 });
+
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("taylor-chen");
+  await page.getByRole("button", { name: "Email and password · Demo" }).click();
+  await page.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+
+  const deniedDraftResponse = await page.goto("/workspace/applicant/draft");
+  expect(deniedDraftResponse?.status()).toBe(403);
+  await expect(page.getByRole("heading", { name: "Access denied" })).toBeVisible();
+
+  const deniedActionPromise = staleLandlordActionTab.waitForResponse(
+    (res) => res.request().method() === "POST" && res.url().includes("/workspace/applicant/draft")
+  );
+  await staleLandlordActionTab.getByRole("button", { name: "Save protected draft" }).click();
+  const deniedActionResponse = await deniedActionPromise;
+  expect(deniedActionResponse.status()).toBe(403);
+  await expect(staleLandlordActionTab.getByRole("heading", { name: "Access denied" })).toBeVisible();
+  await staleLandlordActionTab.close();
+
+  // Stale same-role submission after enrolling fresh Avery must not start or mutate fresh Avery's draft
+  await page.goto("/account");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/sign-in\?reason=signed-out/, { timeout: 15_000 });
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+  await page.getByRole("button", { name: "Google · Demo" }).click();
+  await page.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+
+  await staleSameRoleTab.getByRole("button", { name: "Save protected draft" }).click();
+  await expect(staleSameRoleTab).toHaveURL(/\/workspace\/applicant\/draft\?notice=stale-session/, {
+    timeout: 15_000,
+  });
+  await expect(staleSameRoleTab.getByText(/earlier or signed-out session/i)).toBeVisible();
+  await expect(
+    staleSameRoleTab.getByRole("heading", { name: "Choose a supported fictional programme" })
+  ).toBeVisible();
+  await staleSameRoleTab.close();
+
+  // 7. Verify eligibility screener remains separate, privacy documents account_application_drafts, and anonymous draft stays intact
+  await page.goto("/eligibility");
+  await expect(
+    page.getByRole("heading", { name: "Preliminary eligibility", exact: true })
+  ).toBeVisible();
+
+  await page.goto("/privacy");
+  await expect(page.getByText("account_application_drafts", { exact: true })).toBeVisible();
+
+  await page.goto("/applicant/new-application");
+  await expect(page.getByText("Sample agency Harbor County")).toBeVisible();
+  await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");
+});

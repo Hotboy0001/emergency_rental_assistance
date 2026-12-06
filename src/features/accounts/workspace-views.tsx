@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import Link from "next/link";
 import { forbidden, redirect } from "next/navigation";
+import { agencies } from "@/features/drafts/config";
 import {
   signOutAccount,
   toggleApplicantWorkspaceTour,
@@ -86,6 +87,8 @@ export async function ProtectedWorkspaceView({
   const { account, session, state } = workspaceResult;
   const applicantProfile =
     role === "applicant" ? accountStore().getApplicantProfile(token) : undefined;
+  const applicantDraft =
+    role === "applicant" ? accountStore().getApplicantAccountDraft(token) : undefined;
   const spec = workspaceSpecs[role];
   const preset = accountPresets[account.presetId];
   const noticeText = notice && Object.hasOwn(noticeMessages, notice) ? noticeMessages[notice] : "";
@@ -198,6 +201,32 @@ export async function ProtectedWorkspaceView({
             </Link>
             <Link className="button secondary" href="/workspace/applicant/identity">
               Simulated identity verification
+            </Link>
+          </div>
+        </section>
+      )}
+
+      {role === "applicant" && applicantDraft?.ok && (
+        <section className="card stack" aria-labelledby="applicant-draft-card-heading">
+          <div className="split">
+            <h2 id="applicant-draft-card-heading">Protected sample application draft</h2>
+            <span
+              className={`badge ${applicantDraft.draft ? "status-open" : "status-limited"}`}
+              data-testid="workspace-draft-status"
+            >
+              {applicantDraft.draft
+                ? `${agencies[applicantDraft.draft.agency].name} · ${applicantDraft.completionPercent}%`
+                : "Not started"}
+            </span>
+          </div>
+          <p className="field-hint">
+            Choose a supported fictional programme, save synthetic household and rent details to your
+            applicant account, and resume after signing out. Anonymous drafts (<code>hb_draft_session</code>)
+            stay separate at the public demo draft workspace.
+          </p>
+          <div className="actions">
+            <Link className="button" href="/workspace/applicant/draft">
+              Open protected draft workspace
             </Link>
           </div>
         </section>

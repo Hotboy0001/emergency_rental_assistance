@@ -22,6 +22,7 @@ type SafeAccountPath =
   | "/workspace/applicant"
   | "/workspace/applicant/profile"
   | "/workspace/applicant/identity"
+  | "/workspace/applicant/draft"
   | "/workspace/landlord";
 
 function allowlistedNextPath(value: unknown, fallback: SafeAccountPath): SafeAccountPath {
@@ -35,6 +36,7 @@ function allowlistedNextPath(value: unknown, fallback: SafeAccountPath): SafeAcc
     value === "/workspace/applicant" ||
     value === "/workspace/applicant/profile" ||
     value === "/workspace/applicant/identity" ||
+    value === "/workspace/applicant/draft" ||
     value === "/workspace/landlord"
   ) {
     return value;
@@ -338,4 +340,72 @@ export async function saveApplicantIdentityVerification(formData: FormData) {
   revalidatePath("/workspace/applicant/profile");
   revalidatePath("/workspace/applicant");
   redirect(`${identityPath}?notice=saved`);
+}
+
+function handleApplicantDraftOutcome(
+  jar: Awaited<ReturnType<typeof cookies>>,
+  outcome: ReturnType<ReturnType<typeof accountStore>["startApplicantAccountDraft"]>,
+  successNotice: "started" | "saved" | "reset"
+) {
+  const draftPath = "/workspace/applicant/draft";
+  if (!outcome.ok) {
+    if (outcome.reason === "session") {
+      jar.delete(accountCookie);
+      redirect("/sign-in?reason=signin-required");
+    }
+    if (outcome.reason === "role") {
+      forbidden();
+    }
+    if (outcome.reason === "revision-conflict") {
+      redirect(`${draftPath}?notice=conflict`);
+    }
+    if (outcome.reason === "invalid-input") {
+      redirect(`${draftPath}?notice=invalid`);
+    }
+    redirect(`${draftPath}?notice=stale-session`);
+  }
+
+  revalidatePath(draftPath);
+  revalidatePath("/workspace/applicant");
+  redirect(`${draftPath}?notice=${successNotice}`);
+}
+
+export async function startApplicantAccountDraft(formData: FormData) {
+  const jar = await cookies();
+  const token = jar.get(accountCookie)?.value ?? "";
+  const outcome = accountStore().startApplicantAccountDraft(
+    token,
+    formData.get("sessionId"),
+    formData.get("agency")
+  );
+  handleApplicantDraftOutcome(jar, outcome, "started");
+}
+
+export async function saveApplicantAccountDraft(formData: FormData) {
+  const jar = await cookies();
+  const token = jar.get(accountCookie)?.value ?? "";
+  const outcome = accountStore().saveApplicantAccountDraft(token, formData.get("sessionId"), {
+    expectedDraftId: formData.get("draftId"),
+    expectedAgency: formData.get("agency"),
+    expectedRevision: formData.get("revision"),
+    months: formData.get("months") ?? "",
+    reason: formData.get("reason") ?? "",
+    householdSize: formData.get("householdSize") ?? "",
+    incomeBand: formData.get("incomeBand") ?? "",
+    rentArrears: formData.get("rentArrears") ?? "",
+    applicantPreset: formData.get("applicantPreset") ?? "",
+    landlordPreset: formData.get("landlordPreset") ?? "",
+  });
+  handleApplicantDraftOutcome(jar, outcome, "saved");
+}
+
+export async function resetApplicantAccountDraft(formData: FormData) {
+  const jar = await cookies();
+  const token = jar.get(accountCookie)?.value ?? "";
+  const outcome = accountStore().resetApplicantAccountDraft(token, formData.get("sessionId"), {
+    expectedDraftId: formData.get("draftId"),
+    expectedAgency: formData.get("agency"),
+    expectedRevision: formData.get("revision"),
+  });
+  handleApplicantDraftOutcome(jar, outcome, "reset");
 }
