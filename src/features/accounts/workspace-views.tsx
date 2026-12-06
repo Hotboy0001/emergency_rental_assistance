@@ -84,6 +84,8 @@ export async function ProtectedWorkspaceView({
   }
 
   const { account, session, state } = workspaceResult;
+  const applicantProfile =
+    role === "applicant" ? accountStore().getApplicantProfile(token) : undefined;
   const spec = workspaceSpecs[role];
   const preset = accountPresets[account.presetId];
   const noticeText = notice && Object.hasOwn(noticeMessages, notice) ? noticeMessages[notice] : "";
@@ -175,6 +177,28 @@ export async function ProtectedWorkspaceView({
           </button>
         </form>
       </section>
+
+      {role === "applicant" && applicantProfile?.ok && (
+        <section className="card stack" aria-labelledby="applicant-profile-card-heading">
+          <div className="split">
+            <h2 id="applicant-profile-card-heading">Synthetic applicant profile</h2>
+            <span className="badge status-open" data-testid="workspace-profile-percent">
+              {applicantProfile.progress.percent}% of {applicantProfile.progress.maxReachablePercent}%
+              {" "}profile slice
+            </span>
+          </div>
+          <p className="field-hint">
+            Save or revise your synthetic personal information (15%), residential location (10%), and
+            profile setup (5%) presets on the server. Identity verification (40%) is a separate future
+            step, and completion stays separate from eligibility checks and anonymous drafts.
+          </p>
+          <div className="actions">
+            <Link className="button" href="/workspace/applicant/profile">
+              Edit synthetic applicant profile
+            </Link>
+          </div>
+        </section>
+      )}
 
       <section className="card stack">
         <h2>Related sandbox links</h2>

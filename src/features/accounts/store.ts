@@ -6,12 +6,21 @@ import {
   accountPresets,
   accountReturnKeyLifetime,
   accountSessionLifetime,
+  calculateApplicantProfileProgress,
   isAccountPreset,
+  isApplicantLocationPreset,
+  isApplicantPersonalPreset,
+  isApplicantSetupPreset,
   isAuthProvider,
   isReturnKeyFormat,
   normalizeReturnKey,
   type AccountPresetId,
   type AccountRole,
+  type ApplicantLocationPresetId,
+  type ApplicantPersonalPresetId,
+  type ApplicantProfileProgress,
+  type ApplicantProfileState,
+  type ApplicantSetupPresetId,
   type AuthProviderId,
   type SandboxAccount,
   type SandboxSessionInfo,
@@ -85,6 +94,39 @@ export type WorkspaceToggleOutcome =
     }
   | { ok: false; reason: "session" | "role" | "invalid" | "conflict" };
 
+export type ApplicantProfileOutcome =
+  | {
+      ok: true;
+      account: SandboxAccount;
+      session: { sessionId: string; createdAt: string; expiresAt: number };
+      profile: ApplicantProfileState;
+      progress: ApplicantProfileProgress;
+    }
+  | {
+      ok: false;
+      reason: "session" | "role" | "invalid-session" | "conflict" | "revision-conflict" | "invalid-input";
+    };
+
+function parseProfileRevision(value: unknown): number | undefined {
+  if (typeof value === "number") {
+    return Number.isInteger(value) && value >= 0 ? value : undefined;
+  }
+  if (typeof value === "string" && /^(0|[1-9]\d*)$/.test(value.trim())) {
+    const parsed = Number(value.trim());
+    return Number.isSafeInteger(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
+function parseOptionalPreset<T extends string>(
+  raw: unknown,
+  validator: (value: unknown) => value is T
+): T | null | undefined {
+  if (raw === "" || raw === null) return null;
+  if (validator(raw)) return raw;
+  return undefined;
+}
+
 function generateReturnKey(): string {
   const hex = randomBytes(16).toString("hex").toUpperCase();
   return `HBRK-${hex.slice(0, 8)}-${hex.slice(8, 16)}-${hex.slice(16, 24)}-${hex.slice(24, 32)}`;
@@ -139,7 +181,23 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
       updated_at TEXT NOT NULL,
       FOREIGN KEY (account_id) REFERENCES sandbox_accounts (id) ON DELETE CASCADE
     );
+    CREATE TABLE IF NOT EXISTS applicant_profiles (
+      account_id TEXT PRIMARY KEY,
+      personal_preset TEXT,
+      location_preset TEXT,
+      setup_preset TEXT,
+      revision INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES sandbox_accounts (id) ON DELETE CASCADE
+    );
   `);
+
+  const profileColumns = db
+    .prepare("PRAGMA table_info(applicant_profiles)")
+    .all() as Array<{ name: string }>;
+  if (!profileColumns.some((column) => column.name === "revision")) {
+    db.exec("ALTER TABLE applicant_profiles ADD COLUMN revision INTEGER NOT NULL DEFAULT 1");
+  }
 
   function mapAccountRow(row: {
     id: string;
@@ -647,6 +705,156 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     };
   }
 
+  function readApplicantProfileRow(accountId: string): ApplicantProfileState {
+    const row = db
+      .prepare(
+        `
+        SELECT personal_preset, location_preset, setup_preset, revision, updated_at
+        FROM applicant_profiles
+        WHERE account_id = ?
+      `
+      )
+      .get(accountId) as
+      | {
+          personal_preset: string | null;
+          location_preset: string | null;
+          setup_preset: string | null;
+          revision: number;
+          updated_at: string;
+        }
+      | undefined;
+
+    return {
+      revision: typeof row?.revision === "number" ? row.revision : 0,
+      personalPreset: isApplicantPersonalPreset(row?.personal_preset) ? row.personal_preset : null,
+      locationPreset: isApplicantLocationPreset(row?.location_preset) ? row.location_preset : null,
+      setupPreset: isApplicantSetupPreset(row?.setup_preset) ? row.setup_preset : null,
+      updatedAt: row?.updated_at ?? null,
+    };
+  }
+
+  function getApplicantProfile(token: unknown): ApplicantProfileOutcome {
+    const resolved = resolveSession(token);
+    if (!resolved) return { ok: false, reason: "session" };
+    if (resolved.account.role !== "applicant") return { ok: false, reason: "role" };
+
+    const profile = readApplicantProfileRow(resolved.account.id);
+    return {
+      ok: true,
+      account: resolved.account,
+      session: resolved.session,
+      profile,
+      progress: calculateApplicantProfileProgress(resolved.account, profile),
+    };
+  }
+
+  function saveApplicantProfile(
+    token: unknown,
+    expectedSessionId: unknown,
+    input: {
+      expectedRevision: unknown;
+      personalPreset: unknown;
+      locationPreset: unknown;
+      setupPreset: unknown;
+    }
+  ): ApplicantProfileOutcome {
+    const expectedRevision = parseProfileRevision(input.expectedRevision);
+    const personalPreset = parseOptionalPreset<ApplicantPersonalPresetId>(
+      input.personalPreset,
+      isApplicantPersonalPreset
+    );
+    const locationPreset = parseOptionalPreset<ApplicantLocationPresetId>(
+      input.locationPreset,
+      isApplicantLocationPreset
+    );
+    const setupPreset = parseOptionalPreset<ApplicantSetupPresetId>(
+      input.setupPreset,
+      isApplicantSetupPreset
+    );
+
+    let resolved: ResolvedAccountSession | undefined;
+    let savedProfile: ApplicantProfileState = {
+      revision: 0,
+      personalPreset: null,
+      locationPreset: null,
+      setupPreset: null,
+      updatedAt: null,
+    };
+
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const now = nowSeconds();
+      resolved = resolveSession(token, now);
+      if (!resolved) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "session" };
+      }
+      if (resolved.account.role !== "applicant") {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "role" };
+      }
+      if (!isSessionUuid(expectedSessionId)) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "invalid-session" };
+      }
+      if (expectedSessionId !== resolved.session.sessionId) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "conflict" };
+      }
+
+      const current = readApplicantProfileRow(resolved.account.id);
+      if (expectedRevision === undefined || expectedRevision !== current.revision) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "revision-conflict" };
+      }
+
+      if (
+        personalPreset === undefined ||
+        locationPreset === undefined ||
+        setupPreset === undefined
+      ) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "invalid-input" };
+      }
+
+      const nextRevision = current.revision + 1;
+      const nowIso = new Date(now * 1000).toISOString();
+      db.prepare(
+        `
+        INSERT INTO applicant_profiles (
+          account_id, personal_preset, location_preset, setup_preset, revision, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(account_id) DO UPDATE SET
+          personal_preset = excluded.personal_preset,
+          location_preset = excluded.location_preset,
+          setup_preset = excluded.setup_preset,
+          revision = excluded.revision,
+          updated_at = excluded.updated_at
+      `
+      ).run(resolved.account.id, personalPreset, locationPreset, setupPreset, nextRevision, nowIso);
+
+      db.exec("COMMIT");
+      savedProfile = {
+        revision: nextRevision,
+        personalPreset,
+        locationPreset,
+        setupPreset,
+        updatedAt: nowIso,
+      };
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+
+    return {
+      ok: true,
+      account: resolved.account,
+      session: resolved.session,
+      profile: savedProfile,
+      progress: calculateApplicantProfileProgress(resolved.account, savedProfile),
+    };
+  }
+
   return {
     close: () => db.close(),
     enroll,
@@ -662,6 +870,8 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     signOut,
     getWorkspaceState,
     setWorkspaceTour,
+    getApplicantProfile,
+    saveApplicantProfile,
   };
 }
 

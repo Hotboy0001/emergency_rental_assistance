@@ -1030,3 +1030,239 @@ test("protected applicant and landlord workspaces enforce role access, persist r
   await expect(page.getByText("Sample agency Harbor County")).toBeVisible();
   await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");
 });
+
+test("protected applicant profile saves synthetic sections, reaches 60%, denies landlords, isolates applicants, and keeps public demo and drafts separate", async ({
+  browser,
+  page,
+}) => {
+  test.slow();
+
+  // 1. Signed-out visitor accessing protected profile redirects to sign-in
+  await page.goto("/workspace/applicant/profile");
+  await expect(page).toHaveURL(/\/sign-in\?reason=signin-required/, { timeout: 15_000 });
+  await expect(page.getByText(/Sign in required/i)).toBeVisible();
+
+  // 2. Public demo profile, preliminary eligibility, and anonymous drafts remain accessible & separate
+  await page.goto("/applicant/my-profile");
+  await expect(page.getByRole("heading", { name: "Profile completion" })).toBeVisible();
+  await expect(page.getByText("60%", { exact: true })).toBeVisible();
+
+  await page.goto("/applicant/new-application");
+  await page.getByLabel("Sample agency").selectOption("harbor");
+  await page.getByRole("button", { name: "Start a demo draft" }).click();
+  await page.getByLabel("Months of outstanding rent").selectOption("3");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible({ timeout: 15_000 });
+
+  // 3. Enroll Avery (Applicant), navigate from protected applicant workspace, and test partial -> 60% -> revision + reload
+  await page.goto("/sign-in");
+  await expect(page.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+  await page.getByRole("button", { name: "Google · Demo" }).click();
+  await page.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+  const averyId = (await page.locator("dl code").first().textContent())?.trim() ?? "";
+  expect(averyId).toMatch(/^acct-/);
+
+  await page.getByRole("link", { name: "Open protected applicant workspace" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant/, { timeout: 15_000 });
+  await expect(page.getByTestId("workspace-profile-percent")).toHaveText("10% of 60% profile slice");
+
+  await page.getByRole("link", { name: "Edit synthetic applicant profile" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/profile/, { timeout: 15_000 });
+  await expect(page.getByRole("heading", { name: "Applicant synthetic profile" })).toBeVisible();
+  await expect(page.getByTestId("applicant-profile-percent")).toHaveText("10%");
+  await expect(page.getByTestId("applicant-profile-revision")).toHaveText("v0");
+  await expect(page.getByTestId("step-status-identityDocumentVerification")).toHaveText("Future step");
+  await expect(page.getByTestId("step-status-identityOwnershipVerification")).toHaveText("Future step");
+
+  // Two-tab concurrency guard: open Tab B at v0 before Tab A saves personal information
+  const tabB = await page.context().newPage();
+  await tabB.goto("/workspace/applicant/profile");
+  await expect(tabB.getByTestId("applicant-profile-revision")).toHaveText("v0");
+
+  // Save personal information (+15%) in Tab A -> v1 (25%)
+  await page.getByLabel("Synthetic personal information preset (15%)").selectOption("household-avery");
+  await page.getByRole("button", { name: "Save synthetic profile" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/profile\?notice=saved/, { timeout: 15_000 });
+  await expect(page.getByTestId("applicant-profile-percent")).toHaveText("25%");
+  await expect(page.getByTestId("applicant-profile-revision")).toHaveText("v1");
+
+  // Submitting location from older v0 form in Tab B rejects with conflict and preserves Tab A's save
+  await tabB.getByLabel("Synthetic residential location preset (10%)").selectOption("wa-harbor");
+  await tabB.getByRole("button", { name: "Save synthetic profile" }).click();
+  await expect(tabB).toHaveURL(/\/workspace\/applicant\/profile\?notice=conflict/, { timeout: 15_000 });
+  await expect(tabB.getByText(/updated in another tab/i)).toBeVisible();
+  await expect(tabB.getByTestId("applicant-profile-revision")).toHaveText("v1");
+  await expect(tabB.getByLabel("Synthetic personal information preset (15%)")).toHaveValue(
+    "household-avery"
+  );
+
+  // Confirm Tab A's saved personal information survives reload
+  await page.reload();
+  await expect(page.getByTestId("applicant-profile-percent")).toHaveText("25%");
+  await expect(page.getByLabel("Synthetic personal information preset (15%)")).toHaveValue(
+    "household-avery"
+  );
+  await expect(page.getByLabel("Synthetic residential location preset (10%)")).toHaveValue("");
+
+  // Refresh Tab B cleanly, then save location (+10%) -> preserves BOTH personal information & location at v2 (35%)
+  await tabB.goto("/workspace/applicant/profile");
+  await expect(tabB.getByTestId("applicant-profile-revision")).toHaveText("v1");
+  await expect(tabB.getByLabel("Synthetic personal information preset (15%)")).toHaveValue(
+    "household-avery"
+  );
+  await tabB.getByLabel("Synthetic residential location preset (10%)").selectOption("wa-harbor");
+  await tabB.getByRole("button", { name: "Save synthetic profile" }).click();
+  await expect(tabB).toHaveURL(/\/workspace\/applicant\/profile\?notice=saved/, { timeout: 15_000 });
+  await expect(tabB.getByTestId("applicant-profile-percent")).toHaveText("35%");
+  await expect(tabB.getByTestId("applicant-profile-revision")).toHaveText("v2");
+  await expect(tabB.getByLabel("Synthetic personal information preset (15%)")).toHaveValue(
+    "household-avery"
+  );
+  await expect(tabB.getByLabel("Synthetic residential location preset (10%)")).toHaveValue(
+    "wa-harbor"
+  );
+  await tabB.close();
+
+  // Save setup preset (+5%) in Tab A after reloading to v2 -> 40%
+  await page.reload();
+  await expect(page.getByTestId("applicant-profile-percent")).toHaveText("35%");
+  await page.getByLabel("Synthetic profile setup preset (5%)").selectOption("en-accessible");
+  await page.getByRole("button", { name: "Save synthetic profile" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/profile\?notice=saved/, { timeout: 15_000 });
+  await expect(page.getByTestId("applicant-profile-percent")).toHaveText("40%");
+  await expect(page.getByTestId("applicant-profile-revision")).toHaveText("v3");
+  await expect(page.getByTestId("step-status-personalInformation")).toHaveText("Complete");
+  await expect(page.getByTestId("step-status-residentialAddress")).toHaveText("Complete");
+  await expect(page.getByTestId("step-status-profileSetup")).toHaveText("Complete");
+
+  // Confirm sample email (+10%) & phone (+10%) on /account -> reaches 60% maximum in Phase 4A
+  await page.goto("/account");
+  await page.getByRole("button", { name: "Confirm sample email" }).click();
+  await expect(page).toHaveURL(/notice=email-verified/, { timeout: 15_000 });
+  await page.getByRole("button", { name: "Confirm sample phone" }).click();
+  await expect(page).toHaveURL(/notice=phone-verified/, { timeout: 15_000 });
+
+  await page.getByRole("link", { name: "Open protected applicant workspace" }).click();
+  await expect(page.getByTestId("workspace-profile-percent")).toHaveText("60% of 60% profile slice");
+  await page.getByRole("link", { name: "Edit synthetic applicant profile" }).click();
+  await expect(page.getByTestId("applicant-profile-percent")).toHaveText("60%");
+  await expect(page.getByTestId("step-status-identityDocumentVerification")).toHaveText("Future step");
+
+  await page.reload();
+  await expect(page.getByTestId("applicant-profile-percent")).toHaveText("60%");
+  await expect(page.getByLabel("Synthetic personal information preset (15%)")).toHaveValue(
+    "household-avery"
+  );
+  await expect(page.getByLabel("Synthetic residential location preset (10%)")).toHaveValue(
+    "wa-harbor"
+  );
+  await expect(page.getByLabel("Synthetic profile setup preset (5%)")).toHaveValue("en-accessible");
+
+  // Revise residential location back to Not completed -> drops accurately to 50%, then restore to 60%
+  await page.getByLabel("Synthetic residential location preset (10%)").selectOption("");
+  await page.getByRole("button", { name: "Save synthetic profile" }).click();
+  await expect(page.getByTestId("applicant-profile-percent")).toHaveText("50%");
+  await page.getByLabel("Synthetic residential location preset (10%)").selectOption("wa-harbor");
+  await page.getByRole("button", { name: "Save synthetic profile" }).click();
+  await expect(page.getByTestId("applicant-profile-percent")).toHaveText("60%");
+
+  // 4. Isolation between two applicant accounts (Jordan Lee stays at 10% empty)
+  const jordanContext = await browser.newContext();
+  try {
+    const jordanPage = await jordanContext.newPage();
+    await jordanPage.goto("/sign-in");
+    await expect(jordanPage.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+    await jordanPage.getByRole("button", { name: "Continue past demo check" }).click();
+    await jordanPage.getByLabel("Synthetic account preset").selectOption("jordan-lee");
+    await jordanPage.getByRole("button", { name: "Login.gov · Demo" }).click();
+    await jordanPage.getByRole("button", { name: "Start fresh sample account" }).click();
+    await expect(jordanPage).toHaveURL(/\/account/, { timeout: 15_000 });
+
+    await jordanPage.getByRole("link", { name: "Open protected applicant workspace" }).click();
+    await jordanPage.getByRole("link", { name: "Edit synthetic applicant profile" }).click();
+    await expect(jordanPage).toHaveURL(/\/workspace\/applicant\/profile/, { timeout: 15_000 });
+    await expect(jordanPage.getByTestId("applicant-profile-percent")).toHaveText("10%");
+    await expect(jordanPage.getByLabel("Synthetic personal information preset (15%)")).toHaveValue("");
+    await expect(jordanPage.getByLabel("Synthetic residential location preset (10%)")).toHaveValue("");
+    await expect(jordanPage.getByLabel("Synthetic profile setup preset (5%)")).toHaveValue("");
+
+    await jordanPage
+      .getByLabel("Synthetic personal information preset (15%)")
+      .selectOption("household-jordan");
+    await jordanPage.getByRole("button", { name: "Save synthetic profile" }).click();
+    await expect(jordanPage.getByTestId("applicant-profile-percent")).toHaveText("25%");
+  } finally {
+    await jordanContext.close();
+  }
+
+  // Avery remains unaffected at 60%
+  await page.reload();
+  await expect(page.getByTestId("applicant-profile-percent")).toHaveText("60%");
+
+  // Keep two stale applicant profile tabs for landlord denial & stale same-role protection
+  const staleLandlordActionTab = await page.context().newPage();
+  await staleLandlordActionTab.goto("/workspace/applicant/profile");
+  await expect(staleLandlordActionTab.getByRole("button", { name: "Save synthetic profile" })).toBeVisible();
+
+  const staleSameRoleTab = await page.context().newPage();
+  await staleSameRoleTab.goto("/workspace/applicant/profile");
+  await expect(staleSameRoleTab.getByRole("button", { name: "Save synthetic profile" })).toBeVisible();
+
+  // 5. Sign out Avery, enroll Taylor (Landlord), verify 403 Access denied on page & save action
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/sign-in\?reason=signed-out/, { timeout: 15_000 });
+
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("taylor-chen");
+  await page.getByRole("button", { name: "Email and password · Demo" }).click();
+  await page.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+
+  const deniedProfileResponse = await page.goto("/workspace/applicant/profile");
+  expect(deniedProfileResponse?.status()).toBe(403);
+  await expect(page.getByRole("heading", { name: "Access denied" })).toBeVisible();
+
+  const deniedActionPromise = staleLandlordActionTab.waitForResponse(
+    (res) => res.request().method() === "POST" && res.url().includes("/workspace/applicant/profile")
+  );
+  await staleLandlordActionTab.getByRole("button", { name: "Save synthetic profile" }).click();
+  const deniedActionResponse = await deniedActionPromise;
+  expect(deniedActionResponse.status()).toBe(403);
+  await expect(staleLandlordActionTab.getByRole("heading", { name: "Access denied" })).toBeVisible();
+  await staleLandlordActionTab.close();
+
+  // Sign out Taylor, enroll fresh Avery, and verify stale same-role submission does not overwrite new account
+  await page.goto("/account");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/sign-in\?reason=signed-out/, { timeout: 15_000 });
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+  await page.getByRole("button", { name: "Google · Demo" }).click();
+  await page.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+
+  await staleSameRoleTab.getByRole("button", { name: "Save synthetic profile" }).click();
+  await expect(staleSameRoleTab).toHaveURL(/\/workspace\/applicant\/profile\?notice=stale-session/, {
+    timeout: 15_000,
+  });
+  await expect(staleSameRoleTab.getByText(/earlier or signed-out session/i)).toBeVisible();
+  await expect(staleSameRoleTab.getByTestId("applicant-profile-percent")).toHaveText("10%");
+  await expect(
+    staleSameRoleTab.getByLabel("Synthetic personal information preset (15%)")
+  ).toHaveValue("");
+  await staleSameRoleTab.close();
+
+  // 6. Verify separate eligibility screener, privacy disclosure, and intact anonymous draft
+  await page.goto("/eligibility");
+  await expect(page.getByRole("heading", { name: "Preliminary eligibility", exact: true })).toBeVisible();
+
+  await page.goto("/privacy");
+  await expect(page.getByText("applicant_profiles", { exact: true })).toBeVisible();
+
+  await page.goto("/applicant/new-application");
+  await expect(page.getByText("Sample agency Harbor County")).toBeVisible();
+  await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");
+});

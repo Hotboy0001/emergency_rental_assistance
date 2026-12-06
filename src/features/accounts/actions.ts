@@ -20,6 +20,7 @@ type SafeAccountPath =
   | "/sign-in"
   | "/register"
   | "/workspace/applicant"
+  | "/workspace/applicant/profile"
   | "/workspace/landlord";
 
 function allowlistedNextPath(value: unknown, fallback: SafeAccountPath): SafeAccountPath {
@@ -31,6 +32,7 @@ function allowlistedNextPath(value: unknown, fallback: SafeAccountPath): SafeAcc
     value === "/sign-in" ||
     value === "/register" ||
     value === "/workspace/applicant" ||
+    value === "/workspace/applicant/profile" ||
     value === "/workspace/landlord"
   ) {
     return value;
@@ -263,4 +265,40 @@ export async function toggleApplicantWorkspaceTour(formData: FormData) {
 
 export async function toggleLandlordWorkspaceTour(formData: FormData) {
   await toggleWorkspaceTourForRole("landlord", formData);
+}
+
+export async function saveApplicantProfile(formData: FormData) {
+  const jar = await cookies();
+  const token = jar.get(accountCookie)?.value ?? "";
+  const expectedSessionId = formData.get("sessionId");
+  const profilePath = "/workspace/applicant/profile";
+
+  const outcome = accountStore().saveApplicantProfile(token, expectedSessionId, {
+    expectedRevision: formData.get("revision"),
+    personalPreset: formData.get("personalPreset"),
+    locationPreset: formData.get("locationPreset"),
+    setupPreset: formData.get("setupPreset"),
+  });
+
+  if (!outcome.ok) {
+    if (outcome.reason === "session") {
+      jar.delete(accountCookie);
+      redirect("/sign-in?reason=signin-required");
+    }
+    if (outcome.reason === "role") {
+      forbidden();
+    }
+    if (outcome.reason === "revision-conflict") {
+      redirect(`${profilePath}?notice=conflict`);
+    }
+    if (outcome.reason === "invalid-input") {
+      redirect(`${profilePath}?notice=invalid`);
+    }
+    // Stale or malformed session binding: leave saved profile, active session, and cookie unchanged.
+    redirect(`${profilePath}?notice=stale-session`);
+  }
+
+  revalidatePath(profilePath);
+  revalidatePath("/workspace/applicant");
+  redirect(`${profilePath}?notice=saved`);
 }

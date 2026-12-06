@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import {
   accountOnboardingPercent,
+  calculateApplicantProfileProgress,
   isAccountPreset,
   isAuthProvider,
   isReturnKeyFormat,
@@ -546,6 +547,348 @@ describe("sandbox account onboarding, verification, and sessions", () => {
       expect(drafts.read(draftToken)).toMatchObject({ months: 3, reason: "lost-income" });
     } finally {
       drafts.close();
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("calculates Phase 4A applicant profile weights accurately up to 60% with identity steps separate", () => {
+    const base = calculateApplicantProfileProgress(
+      { emailVerified: false, phoneVerified: false },
+      { personalPreset: null, locationPreset: null, setupPreset: null }
+    );
+    expect(base.percent).toBe(10);
+    expect(base.maxReachablePercent).toBe(60);
+    expect(base.steps.filter((s) => s.future)).toHaveLength(2);
+    expect(base.steps.filter((s) => s.future).every((s) => s.status === "Future step")).toBe(true);
+
+    expect(
+      calculateApplicantProfileProgress(
+        { emailVerified: false, phoneVerified: false },
+        { personalPreset: "household-avery", locationPreset: null, setupPreset: null }
+      ).percent
+    ).toBe(25);
+
+    expect(
+      calculateApplicantProfileProgress(
+        { emailVerified: false, phoneVerified: false },
+        { personalPreset: "household-avery", locationPreset: "wa-harbor", setupPreset: null }
+      ).percent
+    ).toBe(35);
+
+    expect(
+      calculateApplicantProfileProgress(
+        { emailVerified: false, phoneVerified: false },
+        { personalPreset: "household-avery", locationPreset: "wa-harbor", setupPreset: "en-email" }
+      ).percent
+    ).toBe(40);
+
+    const maxPhase4A = calculateApplicantProfileProgress(
+      { emailVerified: true, phoneVerified: true },
+      { personalPreset: "household-avery", locationPreset: "wa-harbor", setupPreset: "en-email" }
+    );
+    expect(maxPhase4A.percent).toBe(60);
+    expect(maxPhase4A.steps.find((s) => s.key === "identityDocumentVerification")?.status).toBe(
+      "Future step"
+    );
+    expect(maxPhase4A.steps.find((s) => s.key === "identityOwnershipVerification")?.status).toBe(
+      "Future step"
+    );
+  });
+
+  it("persists synthetic applicant profile per account, enforces applicant role & session bindings, and isolates drafts", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-profile-"));
+    const dbPath = join(dir, "profile.sqlite");
+    const store = openAccountStore(dbPath);
+    const drafts = openDraftStore(dbPath);
+
+    try {
+      // Signed-out requests fail cleanly
+      expect(store.getApplicantProfile("")).toEqual({ ok: false, reason: "session" });
+      expect(
+        store.saveApplicantProfile("", "00000000-0000-0000-0000-000000000000", {
+          expectedRevision: 0,
+          personalPreset: "household-avery",
+          locationPreset: "wa-harbor",
+          setupPreset: "en-email",
+        })
+      ).toEqual({ ok: false, reason: "session" });
+
+      const avery = store.enroll("avery-morgan", "google");
+      const jordan = store.enroll("jordan-lee", "login-gov");
+      const taylor = store.enroll("taylor-chen", "email-password");
+
+      // Landlord role is denied on both read and save
+      expect(store.getApplicantProfile(taylor.token)).toEqual({ ok: false, reason: "role" });
+      expect(
+        store.saveApplicantProfile(taylor.token, taylor.session.sessionId, {
+          expectedRevision: 0,
+          personalPreset: "household-avery",
+          locationPreset: "wa-harbor",
+          setupPreset: "en-email",
+        })
+      ).toEqual({ ok: false, reason: "role" });
+
+      // Invalid/stale session bindings, stale revisions, and non-allowlisted presets fail without saving
+      expect(
+        store.saveApplicantProfile(avery.token, "not-a-uuid", {
+          expectedRevision: 0,
+          personalPreset: "household-avery",
+          locationPreset: "",
+          setupPreset: "",
+        })
+      ).toEqual({ ok: false, reason: "invalid-session" });
+
+      expect(
+        store.saveApplicantProfile(avery.token, jordan.session.sessionId, {
+          expectedRevision: 0,
+          personalPreset: "household-avery",
+          locationPreset: "",
+          setupPreset: "",
+        })
+      ).toEqual({ ok: false, reason: "conflict" });
+
+      expect(
+        store.saveApplicantProfile(avery.token, avery.session.sessionId, {
+          expectedRevision: "bad-rev",
+          personalPreset: "household-avery",
+          locationPreset: "",
+          setupPreset: "",
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+
+      expect(
+        store.saveApplicantProfile(avery.token, avery.session.sessionId, {
+          expectedRevision: 0,
+          personalPreset: "custom-pii",
+          locationPreset: "",
+          setupPreset: "",
+        })
+      ).toEqual({ ok: false, reason: "invalid-input" });
+
+      expect(store.getApplicantProfile(avery.token)).toMatchObject({
+        ok: true,
+        profile: {
+          revision: 0,
+          personalPreset: null,
+          locationPreset: null,
+          setupPreset: null,
+          updatedAt: null,
+        },
+        progress: { percent: 10 },
+      });
+
+      // Partial save (personal +15%) increments revision 0 -> 1
+      const partial = store.saveApplicantProfile(avery.token, avery.session.sessionId, {
+        expectedRevision: 0,
+        personalPreset: "household-avery",
+        locationPreset: "",
+        setupPreset: "",
+      });
+      expect(partial).toMatchObject({
+        ok: true,
+        profile: {
+          revision: 1,
+          personalPreset: "household-avery",
+          locationPreset: null,
+          setupPreset: null,
+        },
+        progress: { percent: 25 },
+      });
+
+      // Stale older-tab save at revision 0 is rejected without overwriting personalPreset
+      expect(
+        store.saveApplicantProfile(avery.token, avery.session.sessionId, {
+          expectedRevision: 0,
+          personalPreset: "",
+          locationPreset: "wa-harbor",
+          setupPreset: "",
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+
+      expect(store.getApplicantProfile(avery.token)).toMatchObject({
+        ok: true,
+        profile: {
+          revision: 1,
+          personalPreset: "household-avery",
+          locationPreset: null,
+          setupPreset: null,
+        },
+        progress: { percent: 25 },
+      });
+
+      // Contact verification adds +20% and completing location (+10%) + setup (+5%) at revision 1 reaches 60% (revision 2)
+      store.confirmEmail(avery.token, avery.session.sessionId);
+      store.confirmPhone(avery.token, avery.session.sessionId);
+      const full = store.saveApplicantProfile(avery.token, avery.session.sessionId, {
+        expectedRevision: 1,
+        personalPreset: "household-avery",
+        locationPreset: "wa-harbor",
+        setupPreset: "en-email",
+      });
+      expect(full).toMatchObject({
+        ok: true,
+        profile: {
+          revision: 2,
+          personalPreset: "household-avery",
+          locationPreset: "wa-harbor",
+          setupPreset: "en-email",
+        },
+        progress: { percent: 60 },
+      });
+
+      // Second applicant account stays completely isolated
+      expect(store.getApplicantProfile(jordan.token)).toMatchObject({
+        ok: true,
+        profile: {
+          revision: 0,
+          personalPreset: null,
+          locationPreset: null,
+          setupPreset: null,
+          updatedAt: null,
+        },
+        progress: { percent: 10 },
+      });
+
+      // Revising/clearing a section at revision 2 increments to 3 and recalculates progress down accurately
+      const revised = store.saveApplicantProfile(avery.token, avery.session.sessionId, {
+        expectedRevision: 2,
+        personalPreset: "household-avery",
+        locationPreset: "",
+        setupPreset: "es-phone",
+      });
+      expect(revised).toMatchObject({
+        ok: true,
+        profile: {
+          revision: 3,
+          personalPreset: "household-avery",
+          locationPreset: null,
+          setupPreset: "es-phone",
+        },
+        progress: { percent: 50 },
+      });
+
+      // Saved profile survives sign-out and return-key restoration
+      const keyRes = store.issueReturnKey(avery.token, avery.session.sessionId);
+      expect(keyRes.ok).toBe(true);
+      if (!keyRes.ok) throw new Error("Expected return key");
+      expect(store.signOut(avery.token, avery.session.sessionId)).toBe("signed-out");
+      const returned = store.consumeReturnKey(keyRes.returnKey);
+      expect(returned.ok).toBe(true);
+      if (!returned.ok) throw new Error("Expected return key sign-in");
+      expect(store.getApplicantProfile(returned.token)).toMatchObject({
+        ok: true,
+        profile: {
+          revision: 3,
+          personalPreset: "household-avery",
+          locationPreset: null,
+          setupPreset: "es-phone",
+        },
+        progress: { percent: 50 },
+      });
+
+      // Anonymous drafts stay completely isolated
+      const draftToken = drafts.start("harbor");
+      const draftOwner = drafts.session(draftToken)!.owner;
+      expect(
+        drafts.save(draftToken, 0, { months: 3, reason: "lost-income" }, { owner: draftOwner, draftId: "" })
+      ).toBe("saved");
+      expect(store.getApplicantProfile(draftToken)).toEqual({ ok: false, reason: "session" });
+      expect(drafts.read(draftToken)).toMatchObject({ months: 3, reason: "lost-income" });
+    } finally {
+      drafts.close();
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves legacy applicant_profiles rows without a revision column during migration", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-profile-migrate-"));
+    const dbPath = join(dir, "legacy.sqlite");
+    const legacyDb = new DatabaseSync(dbPath);
+    try {
+      legacyDb.exec(`
+        CREATE TABLE sandbox_accounts (
+          id TEXT PRIMARY KEY,
+          preset_id TEXT NOT NULL,
+          display_name TEXT NOT NULL,
+          synthetic_email TEXT NOT NULL,
+          synthetic_phone TEXT NOT NULL,
+          role TEXT NOT NULL,
+          provider TEXT NOT NULL,
+          email_verified INTEGER NOT NULL DEFAULT 0,
+          email_verified_at TEXT,
+          phone_verified INTEGER NOT NULL DEFAULT 0,
+          phone_verified_at TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE applicant_profiles (
+          account_id TEXT PRIMARY KEY,
+          personal_preset TEXT,
+          location_preset TEXT,
+          setup_preset TEXT,
+          updated_at TEXT NOT NULL
+        );
+        INSERT INTO sandbox_accounts (
+          id, preset_id, display_name, synthetic_email, synthetic_phone,
+          role, provider, email_verified, phone_verified, created_at
+        ) VALUES (
+          'acct-11111111-1111-1111-1111-111111111111', 'avery-morgan', 'Avery J. Morgan',
+          'avery@example.test', '202-555-0100', 'applicant', 'google', 0, 0,
+          '2026-12-01T00:00:00.000Z'
+        );
+        INSERT INTO applicant_profiles (
+          account_id, personal_preset, location_preset, setup_preset, updated_at
+        ) VALUES (
+          'acct-11111111-1111-1111-1111-111111111111', 'household-avery', 'wa-harbor', NULL,
+          '2026-12-01T01:00:00.000Z'
+        );
+      `);
+    } finally {
+      legacyDb.close();
+    }
+
+    const store = openAccountStore(dbPath);
+    try {
+      const started = store.startSessionForAccount("acct-11111111-1111-1111-1111-111111111111")!;
+      expect(store.getApplicantProfile(started.token)).toMatchObject({
+        ok: true,
+        profile: {
+          revision: 1,
+          personalPreset: "household-avery",
+          locationPreset: "wa-harbor",
+          setupPreset: null,
+        },
+        progress: { percent: 35 },
+      });
+
+      expect(
+        store.saveApplicantProfile(started.token, started.sessionId, {
+          expectedRevision: 0,
+          personalPreset: "household-jordan",
+          locationPreset: "",
+          setupPreset: "",
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+
+      expect(
+        store.saveApplicantProfile(started.token, started.sessionId, {
+          expectedRevision: 1,
+          personalPreset: "household-avery",
+          locationPreset: "wa-harbor",
+          setupPreset: "en-email",
+        })
+      ).toMatchObject({
+        ok: true,
+        profile: {
+          revision: 2,
+          personalPreset: "household-avery",
+          locationPreset: "wa-harbor",
+          setupPreset: "en-email",
+        },
+        progress: { percent: 40 },
+      });
+    } finally {
       store.close();
       rmSync(dir, { recursive: true, force: true });
     }

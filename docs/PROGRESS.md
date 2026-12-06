@@ -7,10 +7,46 @@ On December 5, 2026, local `master` holds owner-authorized unpushed checkpoints 
 - `19e3ee9`: **Complete Phase 2 discovery, screening, drafts, and layout fixes**.
 - `c26eebc`: **Implement Phase 3A sandbox accounts and session lifecycle**.
 - `d956afa`: **Implement Phase 3B returning sandbox sign-in**.
+- `eb6edf7`: **Implement Phase 3C protected sandbox workspaces**.
 
-The local checkpoint following `d956afa` implements **Phase 3C — Protected sandbox workspaces**. No commits were pushed. [Handover](HANDOVER.md)
+The local checkpoint following `eb6edf7` implements **Phase 4A — Protected applicant profile**. No commits were pushed. [Handover](HANDOVER.md)
 
-## Implemented in Phase 3C
+## Implemented in Phase 4A
+
+- **Protected synthetic profile page & workspace link (`src/app/workspace/applicant/profile/page.tsx`, `src/features/accounts/applicant-profile-view.tsx`, `src/features/accounts/workspace-views.tsx`)**: Added dynamic route `/workspace/applicant/profile` linked from `/workspace/applicant` (`Edit synthetic applicant profile`, displaying the live server-calculated percentage of the 60% profile slice). Kept the public demo profile (`/applicant/my-profile`), preliminary eligibility (`/eligibility`), and anonymous drafts (`/applicant/new-application`) open and separate.
+- **Role guard, per-account SQLite presets, & 60% weighted progress (`src/features/accounts/config.ts`, `src/features/accounts/store.ts`, `src/features/accounts/actions.ts`, `src/components/public-page.tsx`)**: Reused `requireSandboxRole("applicant")` on reads and role/session guards inside `saveApplicantProfile` + transactional SQLite `saveApplicantProfile` (`applicant_profiles` table keyed by `account_id`), storing clearly labelled synthetic presets for personal information (`15%`), residential location (`10%`), and profile setup (`5%`) alongside account creation (`10%`), email verification (`10%`), and phone verification (`10%`) to calculate server completion up to `60%`. Displays `Identity document verification` (`20%`) and `Identity ownership verification` (`20%`) strictly as separate future steps, preserves stale `sessionId` binding protection, isolates each applicant account, and documents `applicant_profiles` on `/privacy`.
+
+## Phase 4A validation evidence (Agent-reported, post-edit)
+
+All checks below ran after the final Phase 4A code and test edits, with Playwright run from a fresh `.next/dev` server and isolated database `.housingbridge/e2e-drafts.sqlite`:
+
+- `pnpm lint`: passed (exit code 0; 0 errors, 0 warnings).
+- `pnpm typecheck`: passed (exit code 0).
+- `pnpm test` (`vitest run`): passed (exit code 0; **4 test files, 21 passed** in `2.93s`, adding weighted progress calculation assertions and SQLite profile persistence/revision/role-denial/stale-session/two-applicant-isolation/draft-isolation coverage in `tests/unit/accounts.test.ts`).
+- `pnpm build` (`next build`): passed (exit code 0; Next.js 16.4.6 Turbopack with `authInterrupts`, `66` static/SSG paths plus dynamic `/[role]/[[...section]]`, `/account`, `/workspace`, `/workspace/applicant`, `/workspace/applicant/profile`, and `/workspace/landlord`).
+- `pnpm exec playwright test -g "all listed portal sections|sandbox account onboarding|protected applicant" --reporter=list` (filtered run from fresh `.next/dev` on isolated `.housingbridge/e2e-drafts.sqlite`): passed (exit code 0; **4/4 affected Chromium tests passed in `2.9m`**), verifying signed-out redirect, partial -> 60% completion -> revision + reload persistence, separate future identity steps, two-context applicant isolation (`avery-morgan` vs `jordan-lee`), HTTP `403` `Access denied` for landlords on both page read and save action, stale same-role session rejection, public demo `/applicant/my-profile`, separate `/eligibility`, `/privacy` disclosure, and intact anonymous `hb_draft_session` drafts (`months=3`). (The remaining 9 unrelated Playwright tests were outside this filtered run.)
+
+## Phase 4A independent review
+
+Lint, non-incremental typecheck, 21 unit tests, the production build, and all four affected Chromium tests passed. The browser run used isolated account and draft SQLite files. The profile test covered the 60% progress ceiling, reload persistence, landlord denials, applicant isolation, and the separate anonymous draft.
+
+One correction remains. In two tabs of the same applicant session, saving personal information in the first tab and then saving only a location in the second erased the saved personal information. The second tab submitted an older snapshot of all three fields. Check a profile revision inside the save transaction so a stale form cannot overwrite newer work.
+
+### Phase 4A closeout fix (Agent-reported, post-edit)
+
+- **Server-managed profile revision & transactional conflict protection (`src/features/accounts/config.ts`, `src/features/accounts/store.ts`, `src/features/accounts/actions.ts`, `src/features/accounts/applicant-profile-view.tsx`)**: Added a server-managed `revision` integer on `applicant_profiles` (migrating legacy tables without a `revision` column cleanly via `PRAGMA table_info` + `ALTER TABLE ... DEFAULT 1` to preserve existing rows), included `<input type="hidden" name="revision" value={String(profile.revision)} />` and `data-testid="applicant-profile-revision"` in the rendered form, and verified `expectedRevision === current.revision` strictly inside the `BEGIN IMMEDIATE` SQLite transaction alongside applicant role checks, `sessionId` binding, and intentional section clearing. Stale or malformed revisions roll back cleanly and redirect to `/workspace/applicant/profile?notice=conflict` with an alert banner preserving the latest saved profile so the user can refresh and retry.
+- **Post-edit validation results (verified December 5, 2026)**:
+  - `pnpm lint`: passed (exit code 0; 0 errors, 0 warnings).
+  - `pnpm typecheck`: passed (exit code 0).
+  - `pnpm test` (`vitest run`): passed (exit code 0; **4 test files, 22 passed** in `3.29s`, updating profile tests for revision increments and conflict preservation and adding legacy `applicant_profiles` row migration coverage in `tests/unit/accounts.test.ts`).
+  - `pnpm build` (`next build`): passed (exit code 0; Next.js 16.4.6 Turbopack with `authInterrupts`, `66` static/SSG paths plus dynamic `/[role]/[[...section]]`, `/account`, `/workspace`, `/workspace/applicant`, `/workspace/applicant/profile`, and `/workspace/landlord`).
+  - `pnpm exec playwright test -g "protected applicant profile" --reporter=list`: passed (exit code 0; **1/1 focused applicant-profile Chromium test passed in `1.6m`** from fresh `.next/dev` on isolated `.housingbridge/e2e-drafts.sqlite`, covering the two-tab concurrent save regression where Tab B at `v0` hits `?notice=conflict`, Tab A's `v1` personal info survives reload, and refreshing Tab B to `v1` and saving location reaches `v2` preserving both sections). (The other 12 Playwright tests were outside this focused rerun.)
+
+### Independent verification of the Phase 4A closeout
+
+Lint, non-incremental typecheck, all 22 unit tests, the production build, and the focused applicant-profile Chromium test passed. The unit suite verified preservation of legacy profile rows. The browser run used isolated SQLite and confirmed that a stale tab cannot erase newer profile data and that refreshing lets the user save both sections. The remaining 12 browser tests were outside this focused rerun. The two-tab finding is closed.
+
+## Implemented in Phase 3C (`eb6edf7`)
 
 - **Protected applicant and landlord workspaces (`next.config.ts`, `src/app/workspace/`, `src/features/accounts/workspace-views.tsx`)**: Enabled `experimental.authInterrupts` and added dynamic role-protected routes `/workspace/applicant` and `/workspace/landlord` (plus `/workspace` role-redirect index and custom HTTP 403 `Access denied` boundary at `src/app/workspace/forbidden.tsx`) built from one shared parameterized `ProtectedWorkspaceView` component. Kept existing public demo portals (`/applicant`, `/landlord`, `/support`, `/agency`, `/platform`, `/demo-portals`) openly browsable.
 - **Role enforcement on reads and Server Actions (`src/features/accounts/session.ts`, `src/features/accounts/actions.ts`, `src/app/account/page.tsx`, `src/features/accounts/auth-views.tsx`)**: Added `requireSandboxRole` reusing `requireSandboxAccount` / `resolveSession`, redirecting signed-out users to `/sign-in?reason=signin-required` and invoking `forbidden()` (HTTP 403) when signed in with the wrong role. Added shared server helper `toggleWorkspaceTourForRole` backing `toggleApplicantWorkspaceTour` and `toggleLandlordWorkspaceTour`, enforcing session lookup, expected role, and `sessionId` binding on every toggle while keeping `/account` and active-session `/sign-in`/`/register` cards linked to `/workspace/${account.role}`.
