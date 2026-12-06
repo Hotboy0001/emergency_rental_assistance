@@ -21,6 +21,7 @@ type SafeAccountPath =
   | "/register"
   | "/workspace/applicant"
   | "/workspace/applicant/profile"
+  | "/workspace/applicant/identity"
   | "/workspace/landlord";
 
 function allowlistedNextPath(value: unknown, fallback: SafeAccountPath): SafeAccountPath {
@@ -33,6 +34,7 @@ function allowlistedNextPath(value: unknown, fallback: SafeAccountPath): SafeAcc
     value === "/register" ||
     value === "/workspace/applicant" ||
     value === "/workspace/applicant/profile" ||
+    value === "/workspace/applicant/identity" ||
     value === "/workspace/landlord"
   ) {
     return value;
@@ -301,4 +303,39 @@ export async function saveApplicantProfile(formData: FormData) {
   revalidatePath(profilePath);
   revalidatePath("/workspace/applicant");
   redirect(`${profilePath}?notice=saved`);
+}
+
+export async function saveApplicantIdentityVerification(formData: FormData) {
+  const jar = await cookies();
+  const token = jar.get(accountCookie)?.value ?? "";
+  const expectedSessionId = formData.get("sessionId");
+  const identityPath = "/workspace/applicant/identity";
+
+  const outcome = accountStore().saveApplicantIdentityVerification(token, expectedSessionId, {
+    expectedRevision: formData.get("revision"),
+    documentStatus: formData.get("documentStatus"),
+    ownershipStatus: formData.get("ownershipStatus"),
+  });
+
+  if (!outcome.ok) {
+    if (outcome.reason === "session") {
+      jar.delete(accountCookie);
+      redirect("/sign-in?reason=signin-required");
+    }
+    if (outcome.reason === "role") {
+      forbidden();
+    }
+    if (outcome.reason === "revision-conflict") {
+      redirect(`${identityPath}?notice=conflict`);
+    }
+    if (outcome.reason === "invalid-input") {
+      redirect(`${identityPath}?notice=invalid`);
+    }
+    redirect(`${identityPath}?notice=stale-session`);
+  }
+
+  revalidatePath(identityPath);
+  revalidatePath("/workspace/applicant/profile");
+  revalidatePath("/workspace/applicant");
+  redirect(`${identityPath}?notice=saved`);
 }

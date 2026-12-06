@@ -8,6 +8,7 @@ import {
   accountSessionLifetime,
   calculateApplicantProfileProgress,
   isAccountPreset,
+  isApplicantIdentityStatus,
   isApplicantLocationPreset,
   isApplicantPersonalPreset,
   isApplicantSetupPreset,
@@ -16,6 +17,7 @@ import {
   normalizeReturnKey,
   type AccountPresetId,
   type AccountRole,
+  type ApplicantIdentityState,
   type ApplicantLocationPresetId,
   type ApplicantPersonalPresetId,
   type ApplicantProfileProgress,
@@ -100,6 +102,20 @@ export type ApplicantProfileOutcome =
       account: SandboxAccount;
       session: { sessionId: string; createdAt: string; expiresAt: number };
       profile: ApplicantProfileState;
+      identity: ApplicantIdentityState;
+      progress: ApplicantProfileProgress;
+    }
+  | {
+      ok: false;
+      reason: "session" | "role" | "invalid-session" | "conflict" | "revision-conflict" | "invalid-input";
+    };
+
+export type ApplicantIdentityOutcome =
+  | {
+      ok: true;
+      account: SandboxAccount;
+      session: { sessionId: string; createdAt: string; expiresAt: number };
+      identity: ApplicantIdentityState;
       progress: ApplicantProfileProgress;
     }
   | {
@@ -186,6 +202,14 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
       personal_preset TEXT,
       location_preset TEXT,
       setup_preset TEXT,
+      revision INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES sandbox_accounts (id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS applicant_identity_verifications (
+      account_id TEXT PRIMARY KEY,
+      document_status TEXT NOT NULL DEFAULT 'incomplete',
+      ownership_status TEXT NOT NULL DEFAULT 'incomplete',
       revision INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL,
       FOREIGN KEY (account_id) REFERENCES sandbox_accounts (id) ON DELETE CASCADE
@@ -733,18 +757,50 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     };
   }
 
+  function readApplicantIdentityRow(accountId: string): ApplicantIdentityState {
+    const row = db
+      .prepare(
+        `
+        SELECT document_status, ownership_status, revision, updated_at
+        FROM applicant_identity_verifications
+        WHERE account_id = ?
+      `
+      )
+      .get(accountId) as
+      | {
+          document_status: string;
+          ownership_status: string;
+          revision: number;
+          updated_at: string;
+        }
+      | undefined;
+
+    return {
+      revision: typeof row?.revision === "number" ? row.revision : 0,
+      documentStatus: isApplicantIdentityStatus(row?.document_status)
+        ? row.document_status
+        : "incomplete",
+      ownershipStatus: isApplicantIdentityStatus(row?.ownership_status)
+        ? row.ownership_status
+        : "incomplete",
+      updatedAt: row?.updated_at ?? null,
+    };
+  }
+
   function getApplicantProfile(token: unknown): ApplicantProfileOutcome {
     const resolved = resolveSession(token);
     if (!resolved) return { ok: false, reason: "session" };
     if (resolved.account.role !== "applicant") return { ok: false, reason: "role" };
 
     const profile = readApplicantProfileRow(resolved.account.id);
+    const identity = readApplicantIdentityRow(resolved.account.id);
     return {
       ok: true,
       account: resolved.account,
       session: resolved.session,
       profile,
-      progress: calculateApplicantProfileProgress(resolved.account, profile),
+      identity,
+      progress: calculateApplicantProfileProgress(resolved.account, profile, identity),
     };
   }
 
@@ -778,6 +834,12 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
       personalPreset: null,
       locationPreset: null,
       setupPreset: null,
+      updatedAt: null,
+    };
+    let identity: ApplicantIdentityState = {
+      revision: 0,
+      documentStatus: "incomplete",
+      ownershipStatus: "incomplete",
       updatedAt: null,
     };
 
@@ -833,6 +895,7 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
       `
       ).run(resolved.account.id, personalPreset, locationPreset, setupPreset, nextRevision, nowIso);
 
+      identity = readApplicantIdentityRow(resolved.account.id);
       db.exec("COMMIT");
       savedProfile = {
         revision: nextRevision,
@@ -851,7 +914,124 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
       account: resolved.account,
       session: resolved.session,
       profile: savedProfile,
-      progress: calculateApplicantProfileProgress(resolved.account, savedProfile),
+      identity,
+      progress: calculateApplicantProfileProgress(resolved.account, savedProfile, identity),
+    };
+  }
+
+  function getApplicantIdentityVerification(token: unknown): ApplicantIdentityOutcome {
+    const resolved = resolveSession(token);
+    if (!resolved) return { ok: false, reason: "session" };
+    if (resolved.account.role !== "applicant") return { ok: false, reason: "role" };
+
+    const profile = readApplicantProfileRow(resolved.account.id);
+    const identity = readApplicantIdentityRow(resolved.account.id);
+    return {
+      ok: true,
+      account: resolved.account,
+      session: resolved.session,
+      identity,
+      progress: calculateApplicantProfileProgress(resolved.account, profile, identity),
+    };
+  }
+
+  function saveApplicantIdentityVerification(
+    token: unknown,
+    expectedSessionId: unknown,
+    input: {
+      expectedRevision: unknown;
+      documentStatus: unknown;
+      ownershipStatus: unknown;
+    }
+  ): ApplicantIdentityOutcome {
+    const expectedRevision = parseProfileRevision(input.expectedRevision);
+    const documentStatus = isApplicantIdentityStatus(input.documentStatus)
+      ? input.documentStatus
+      : undefined;
+    const ownershipStatus = isApplicantIdentityStatus(input.ownershipStatus)
+      ? input.ownershipStatus
+      : undefined;
+
+    let resolved: ResolvedAccountSession | undefined;
+    let savedIdentity: ApplicantIdentityState = {
+      revision: 0,
+      documentStatus: "incomplete",
+      ownershipStatus: "incomplete",
+      updatedAt: null,
+    };
+    let profile: ApplicantProfileState = {
+      revision: 0,
+      personalPreset: null,
+      locationPreset: null,
+      setupPreset: null,
+      updatedAt: null,
+    };
+
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const now = nowSeconds();
+      resolved = resolveSession(token, now);
+      if (!resolved) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "session" };
+      }
+      if (resolved.account.role !== "applicant") {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "role" };
+      }
+      if (!isSessionUuid(expectedSessionId)) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "invalid-session" };
+      }
+      if (expectedSessionId !== resolved.session.sessionId) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "conflict" };
+      }
+
+      const current = readApplicantIdentityRow(resolved.account.id);
+      if (expectedRevision === undefined || expectedRevision !== current.revision) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "revision-conflict" };
+      }
+      if (!documentStatus || !ownershipStatus) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "invalid-input" };
+      }
+
+      const nextRevision = current.revision + 1;
+      const nowIso = new Date(now * 1000).toISOString();
+      db.prepare(
+        `
+        INSERT INTO applicant_identity_verifications (
+          account_id, document_status, ownership_status, revision, updated_at
+        ) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(account_id) DO UPDATE SET
+          document_status = excluded.document_status,
+          ownership_status = excluded.ownership_status,
+          revision = excluded.revision,
+          updated_at = excluded.updated_at
+      `
+      ).run(resolved.account.id, documentStatus, ownershipStatus, nextRevision, nowIso);
+
+      profile = readApplicantProfileRow(resolved.account.id);
+      db.exec("COMMIT");
+      savedIdentity = {
+        revision: nextRevision,
+        documentStatus,
+        ownershipStatus,
+        updatedAt: nowIso,
+      };
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+
+    return {
+      ok: true,
+      account: resolved.account,
+      session: resolved.session,
+      identity: savedIdentity,
+      progress: calculateApplicantProfileProgress(resolved.account, profile, savedIdentity),
     };
   }
 
@@ -872,6 +1052,8 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     setWorkspaceTour,
     getApplicantProfile,
     saveApplicantProfile,
+    getApplicantIdentityVerification,
+    saveApplicantIdentityVerification,
   };
 }
 

@@ -40,8 +40,12 @@ export async function ApplicantProfileView({ notice }: { notice?: string }) {
   const { account, session, profile, progress } = result;
   const preset = accountPresets[account.presetId];
   const noticeText = notice && Object.hasOwn(noticeMessages, notice) ? noticeMessages[notice] : "";
-  const activeSteps = progress.steps.filter((step) => !step.future);
-  const futureSteps = progress.steps.filter((step) => step.future);
+  const profileSteps = progress.steps.filter((step) => !step.identity);
+  const identitySteps = progress.steps.filter((step) => step.identity);
+  const verifiedIdentityWeight = identitySteps.reduce(
+    (sum, step) => sum + (step.complete ? step.weight : 0),
+    0
+  );
 
   return (
     <div className="container narrow page stack">
@@ -78,8 +82,8 @@ export async function ApplicantProfileView({ notice }: { notice?: string }) {
           <div>
             <h2 id="profile-progress-heading">Server-calculated profile progress</h2>
             <p className="field-hint">
-              This slice covers account creation (10%), email/phone verification (20%), and the three
-              synthetic profile sections below (30%), reaching up to {progress.maxReachablePercent}%.
+              Account creation (10%), email/phone verification (20%), editable profile sections (30%), and
+              verified simulated identity steps (40%) total up to {progress.maxReachablePercent}%.
             </p>
           </div>
           <strong aria-live="polite" data-testid="applicant-profile-percent">
@@ -117,13 +121,13 @@ export async function ApplicantProfileView({ notice }: { notice?: string }) {
         </dl>
 
         <ul className="rows" aria-label="Included profile steps">
-          {activeSteps.map((step) => (
+          {profileSteps.map((step) => (
             <li key={step.key}>
               <span>
                 {step.label} <small>({step.weight}%)</small>
               </span>
               <span
-                className={`badge ${step.status === "Complete" ? "status-open" : "status-limited"}`}
+                className={`badge ${step.complete ? "status-open" : "status-limited"}`}
                 data-testid={`step-status-${step.key}`}
               >
                 {step.status}
@@ -208,27 +212,41 @@ export async function ApplicantProfileView({ notice }: { notice?: string }) {
         </form>
       </section>
 
-      <section className="card stack" aria-labelledby="future-identity-heading">
+      <section className="card stack" aria-labelledby="simulated-identity-heading">
         <div className="split">
-          <h2 id="future-identity-heading">Identity verification (separate future step)</h2>
-          <span className="badge">40% deferred</span>
+          <h2 id="simulated-identity-heading">Simulated identity verification (+40% max)</h2>
+          <span
+            className={`badge ${verifiedIdentityWeight === 40 ? "status-open" : "status-limited"}`}
+            data-testid="profile-identity-weight"
+          >
+            {verifiedIdentityWeight}% / 40% verified
+          </span>
         </div>
         <p className="field-hint">
-          Hosted identity proofing and document uploads are outside Phase 4A. Identity verification stays
-          separate from this 60% profile slice and separate from preliminary eligibility checks.
+          Try synthetic pass, pending, unsuccessful, and manual-review scenarios for document
+          verification (20%) and identity ownership verification (20%). Only verified steps add 20% to
+          your total profile progress; no real documents, cameras, or biometrics are used.
         </p>
-        <ul className="rows" aria-label="Future identity verification steps">
-          {futureSteps.map((step) => (
+        <ul className="rows" aria-label="Simulated identity verification steps">
+          {identitySteps.map((step) => (
             <li key={step.key}>
               <span>
                 {step.label} <small>({step.weight}%)</small>
               </span>
-              <span className="badge" data-testid={`step-status-${step.key}`}>
+              <span
+                className={`badge ${step.complete ? "status-open" : "status-limited"}`}
+                data-testid={`step-status-${step.key}`}
+              >
                 {step.status}
               </span>
             </li>
           ))}
         </ul>
+        <div className="actions">
+          <Link className="button" href="/workspace/applicant/identity">
+            Open simulated identity verification
+          </Link>
+        </div>
       </section>
 
       <section className="card stack">

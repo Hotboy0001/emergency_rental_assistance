@@ -155,6 +155,47 @@ export type ApplicantProfileState = {
   updatedAt: string | null;
 };
 
+export const identityScenarioStatuses = {
+  incomplete: {
+    label: "Not started (Simulated)",
+    shortLabel: "Incomplete",
+    description: "No synthetic verification scenario applied yet (0%).",
+  },
+  verified: {
+    label: "Verified (Synthetic pass scenario · +20%)",
+    shortLabel: "Verified",
+    description: "Simulated check passed; contributes 20% toward profile completion.",
+  },
+  pending: {
+    label: "Pending (Synthetic in-progress scenario · 0%)",
+    shortLabel: "Pending",
+    description: "Simulated check is awaiting review and contributes 0% until verified.",
+  },
+  unsuccessful: {
+    label: "Unsuccessful (Synthetic mismatch scenario · 0%)",
+    shortLabel: "Unsuccessful",
+    description: "Simulated check did not verify and contributes 0%.",
+  },
+  "manual-review": {
+    label: "Manual review (Synthetic assisted-review scenario · 0%)",
+    shortLabel: "Manual review",
+    description: "Simulated check requires assisted review and contributes 0% until verified.",
+  },
+} as const;
+
+export type ApplicantIdentityStatus = keyof typeof identityScenarioStatuses;
+
+export function isApplicantIdentityStatus(value: unknown): value is ApplicantIdentityStatus {
+  return typeof value === "string" && Object.hasOwn(identityScenarioStatuses, value);
+}
+
+export type ApplicantIdentityState = {
+  revision: number;
+  documentStatus: ApplicantIdentityStatus;
+  ownershipStatus: ApplicantIdentityStatus;
+  updatedAt: string | null;
+};
+
 export const applicantProfileWeights = {
   accountCreation: 10,
   emailVerification: 10,
@@ -170,8 +211,9 @@ export type ApplicantProfileStep = {
   key: string;
   label: string;
   weight: number;
-  status: "Complete" | "Incomplete" | "Future step";
-  future: boolean;
+  status: string;
+  complete: boolean;
+  identity: boolean;
 };
 
 export type ApplicantProfileProgress = {
@@ -180,77 +222,91 @@ export type ApplicantProfileProgress = {
   steps: ApplicantProfileStep[];
 };
 
+const defaultIdentityStatuses: Pick<ApplicantIdentityState, "documentStatus" | "ownershipStatus"> = {
+  documentStatus: "incomplete",
+  ownershipStatus: "incomplete",
+};
+
 export function calculateApplicantProfileProgress(
   account: Pick<SandboxAccount, "emailVerified" | "phoneVerified">,
-  profile: Pick<ApplicantProfileState, "personalPreset" | "locationPreset" | "setupPreset">
+  profile: Pick<ApplicantProfileState, "personalPreset" | "locationPreset" | "setupPreset">,
+  identity: Pick<ApplicantIdentityState, "documentStatus" | "ownershipStatus"> = defaultIdentityStatuses
 ): ApplicantProfileProgress {
+  const documentComplete = identity.documentStatus === "verified";
+  const ownershipComplete = identity.ownershipStatus === "verified";
+
   const steps: ApplicantProfileStep[] = [
     {
       key: "accountCreation",
       label: "Account creation",
       weight: applicantProfileWeights.accountCreation,
       status: "Complete",
-      future: false,
+      complete: true,
+      identity: false,
     },
     {
       key: "emailVerification",
       label: "Email verification",
       weight: applicantProfileWeights.emailVerification,
       status: account.emailVerified ? "Complete" : "Incomplete",
-      future: false,
+      complete: account.emailVerified,
+      identity: false,
     },
     {
       key: "phoneVerification",
       label: "Phone verification",
       weight: applicantProfileWeights.phoneVerification,
       status: account.phoneVerified ? "Complete" : "Incomplete",
-      future: false,
+      complete: account.phoneVerified,
+      identity: false,
     },
     {
       key: "personalInformation",
       label: "Personal information",
       weight: applicantProfileWeights.personalInformation,
       status: profile.personalPreset ? "Complete" : "Incomplete",
-      future: false,
+      complete: Boolean(profile.personalPreset),
+      identity: false,
     },
     {
       key: "residentialAddress",
       label: "Residential address",
       weight: applicantProfileWeights.residentialAddress,
       status: profile.locationPreset ? "Complete" : "Incomplete",
-      future: false,
+      complete: Boolean(profile.locationPreset),
+      identity: false,
     },
     {
       key: "profileSetup",
       label: "Profile setup",
       weight: applicantProfileWeights.profileSetup,
       status: profile.setupPreset ? "Complete" : "Incomplete",
-      future: false,
+      complete: Boolean(profile.setupPreset),
+      identity: false,
     },
     {
       key: "identityDocumentVerification",
       label: "Identity document verification",
       weight: applicantProfileWeights.identityDocumentVerification,
-      status: "Future step",
-      future: true,
+      status: identityScenarioStatuses[identity.documentStatus].shortLabel,
+      complete: documentComplete,
+      identity: true,
     },
     {
       key: "identityOwnershipVerification",
       label: "Identity ownership verification",
       weight: applicantProfileWeights.identityOwnershipVerification,
-      status: "Future step",
-      future: true,
+      status: identityScenarioStatuses[identity.ownershipStatus].shortLabel,
+      complete: ownershipComplete,
+      identity: true,
     },
   ];
 
-  const percent = steps.reduce(
-    (sum, step) => sum + (!step.future && step.status === "Complete" ? step.weight : 0),
-    0
-  );
+  const percent = steps.reduce((sum, step) => sum + (step.complete ? step.weight : 0), 0);
 
   return {
     percent,
-    maxReachablePercent: 60,
+    maxReachablePercent: 100,
     steps,
   };
 }

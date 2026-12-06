@@ -1067,15 +1067,15 @@ test("protected applicant profile saves synthetic sections, reaches 60%, denies 
 
   await page.getByRole("link", { name: "Open protected applicant workspace" }).click();
   await expect(page).toHaveURL(/\/workspace\/applicant/, { timeout: 15_000 });
-  await expect(page.getByTestId("workspace-profile-percent")).toHaveText("10% of 60% profile slice");
+  await expect(page.getByTestId("workspace-profile-percent")).toHaveText("10% of 100% profile completion");
 
   await page.getByRole("link", { name: "Edit synthetic applicant profile" }).click();
   await expect(page).toHaveURL(/\/workspace\/applicant\/profile/, { timeout: 15_000 });
   await expect(page.getByRole("heading", { name: "Applicant synthetic profile" })).toBeVisible();
   await expect(page.getByTestId("applicant-profile-percent")).toHaveText("10%");
   await expect(page.getByTestId("applicant-profile-revision")).toHaveText("v0");
-  await expect(page.getByTestId("step-status-identityDocumentVerification")).toHaveText("Future step");
-  await expect(page.getByTestId("step-status-identityOwnershipVerification")).toHaveText("Future step");
+  await expect(page.getByTestId("step-status-identityDocumentVerification")).toHaveText("Incomplete");
+  await expect(page.getByTestId("step-status-identityOwnershipVerification")).toHaveText("Incomplete");
 
   // Two-tab concurrency guard: open Tab B at v0 before Tab A saves personal information
   const tabB = await page.context().newPage();
@@ -1146,10 +1146,10 @@ test("protected applicant profile saves synthetic sections, reaches 60%, denies 
   await expect(page).toHaveURL(/notice=phone-verified/, { timeout: 15_000 });
 
   await page.getByRole("link", { name: "Open protected applicant workspace" }).click();
-  await expect(page.getByTestId("workspace-profile-percent")).toHaveText("60% of 60% profile slice");
+  await expect(page.getByTestId("workspace-profile-percent")).toHaveText("60% of 100% profile completion");
   await page.getByRole("link", { name: "Edit synthetic applicant profile" }).click();
   await expect(page.getByTestId("applicant-profile-percent")).toHaveText("60%");
-  await expect(page.getByTestId("step-status-identityDocumentVerification")).toHaveText("Future step");
+  await expect(page.getByTestId("step-status-identityDocumentVerification")).toHaveText("Incomplete");
 
   await page.reload();
   await expect(page.getByTestId("applicant-profile-percent")).toHaveText("60%");
@@ -1261,6 +1261,231 @@ test("protected applicant profile saves synthetic sections, reaches 60%, denies 
 
   await page.goto("/privacy");
   await expect(page.getByText("applicant_profiles", { exact: true })).toBeVisible();
+
+  await page.goto("/applicant/new-application");
+  await expect(page.getByText("Sample agency Harbor County")).toBeVisible();
+  await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");
+});
+
+test("protected simulated identity verification persists scenarios across reload, scores 20% only when verified up to 100%, denies landlords, isolates applicants, and keeps public demo and drafts separate", async ({
+  browser,
+  page,
+}) => {
+  test.slow();
+
+  // 1. Signed-out visitor visiting protected identity page redirects to sign-in
+  await page.goto("/workspace/applicant/identity");
+  await expect(page).toHaveURL(/\/sign-in\?reason=signin-required/, { timeout: 15_000 });
+  await expect(page.getByText(/Sign in required/i)).toBeVisible();
+
+  // 2. Public identity verification demo & anonymous drafts remain accessible & separate
+  await page.goto("/applicant/identity-verification");
+  await expect(page.getByLabel("Simulated identity verification result")).toBeVisible();
+
+  await page.goto("/applicant/new-application");
+  await page.getByLabel("Sample agency").selectOption("harbor");
+  await page.getByRole("button", { name: "Start a demo draft" }).click();
+  await page.getByLabel("Months of outstanding rent").selectOption("3");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible({ timeout: 15_000 });
+
+  // 3. Enroll Avery, reach 60% profile completion, then navigate from profile -> simulated identity verification
+  await page.goto("/sign-in");
+  await expect(page.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+  await page.getByRole("button", { name: "Google · Demo" }).click();
+  await page.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+
+  await page.getByRole("button", { name: "Confirm sample email" }).click();
+  await expect(page).toHaveURL(/notice=email-verified/, { timeout: 15_000 });
+  await page.getByRole("button", { name: "Confirm sample phone" }).click();
+  await expect(page).toHaveURL(/notice=phone-verified/, { timeout: 15_000 });
+
+  await page.getByRole("link", { name: "Open protected applicant workspace" }).click();
+  await page.getByRole("link", { name: "Edit synthetic applicant profile" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/profile/, { timeout: 15_000 });
+
+  await page.getByLabel("Synthetic personal information preset (15%)").selectOption("household-avery");
+  await page.getByLabel("Synthetic residential location preset (10%)").selectOption("wa-harbor");
+  await page.getByLabel("Synthetic profile setup preset (5%)").selectOption("en-email");
+  await page.getByRole("button", { name: "Save synthetic profile" }).click();
+  await expect(page.getByTestId("applicant-profile-percent")).toHaveText("60%");
+
+  await page.getByRole("link", { name: "Open simulated identity verification" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/identity/, { timeout: 15_000 });
+  await expect(page.getByRole("heading", { name: "Simulated identity verification" })).toBeVisible();
+  await expect(page.getByTestId("identity-profile-percent")).toHaveText("60%");
+  await expect(page.getByTestId("identity-revision")).toHaveText("v0");
+
+  // Pending + Manual review persist after reload and contribute 0% (stays 60%)
+  await page
+    .getByLabel("Identity document verification scenario (20% when verified)")
+    .selectOption("pending");
+  await page
+    .getByLabel("Identity ownership verification scenario (20% when verified)")
+    .selectOption("manual-review");
+  await page.getByRole("button", { name: "Save simulated verification scenarios" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/identity\?notice=saved/, { timeout: 15_000 });
+  await expect(page.getByTestId("identity-profile-percent")).toHaveText("60%");
+  await expect(page.getByTestId("identity-revision")).toHaveText("v1");
+  await expect(page.getByTestId("identity-step-status-identityDocumentVerification")).toHaveText(
+    "Pending"
+  );
+  await expect(page.getByTestId("identity-step-status-identityOwnershipVerification")).toHaveText(
+    "Manual review"
+  );
+
+  await page.reload();
+  await expect(page.getByTestId("identity-profile-percent")).toHaveText("60%");
+  await expect(
+    page.getByLabel("Identity document verification scenario (20% when verified)")
+  ).toHaveValue("pending");
+  await expect(
+    page.getByLabel("Identity ownership verification scenario (20% when verified)")
+  ).toHaveValue("manual-review");
+
+  // One verified + one unsuccessful -> 80% (+20%)
+  await page
+    .getByLabel("Identity document verification scenario (20% when verified)")
+    .selectOption("verified");
+  await page
+    .getByLabel("Identity ownership verification scenario (20% when verified)")
+    .selectOption("unsuccessful");
+  await page.getByRole("button", { name: "Save simulated verification scenarios" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/identity\?notice=saved/, { timeout: 15_000 });
+  await expect(page.getByTestId("identity-profile-percent")).toHaveText("80%");
+  await expect(page.getByTestId("identity-step-status-identityDocumentVerification")).toHaveText(
+    "Verified"
+  );
+  await expect(page.getByTestId("identity-step-status-identityOwnershipVerification")).toHaveText(
+    "Unsuccessful"
+  );
+
+  // Verifying both steps -> 100%, persisting across reload and reflected on profile & workspace
+  await page
+    .getByLabel("Identity ownership verification scenario (20% when verified)")
+    .selectOption("verified");
+  await page.getByRole("button", { name: "Save simulated verification scenarios" }).click();
+  await expect(page.getByTestId("identity-profile-percent")).toHaveText("100%");
+
+  await page.reload();
+  await expect(page.getByTestId("identity-profile-percent")).toHaveText("100%");
+  await page.getByRole("link", { name: "Back to synthetic applicant profile" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/profile/, { timeout: 15_000 });
+  await expect(page.getByTestId("applicant-profile-percent")).toHaveText("100%");
+  await expect(page.getByTestId("profile-identity-weight")).toHaveText("40% / 40% verified");
+  await expect(page.getByTestId("step-status-identityDocumentVerification")).toHaveText("Verified");
+  await expect(page.getByTestId("step-status-identityOwnershipVerification")).toHaveText("Verified");
+
+  // 4. Two-context isolation between two applicant accounts (Jordan Lee stays empty / 10%)
+  const jordanContext = await browser.newContext();
+  try {
+    const jordanPage = await jordanContext.newPage();
+    await jordanPage.goto("/sign-in");
+    await expect(jordanPage.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+    await jordanPage.getByRole("button", { name: "Continue past demo check" }).click();
+    await jordanPage.getByLabel("Synthetic account preset").selectOption("jordan-lee");
+    await jordanPage.getByRole("button", { name: "Login.gov · Demo" }).click();
+    await jordanPage.getByRole("button", { name: "Start fresh sample account" }).click();
+    await expect(jordanPage).toHaveURL(/\/account/, { timeout: 15_000 });
+
+    await jordanPage.goto("/workspace/applicant/identity");
+    await expect(jordanPage.getByTestId("identity-profile-percent")).toHaveText("10%");
+    await expect(jordanPage.getByTestId("identity-revision")).toHaveText("v0");
+    await expect(
+      jordanPage.getByLabel("Identity document verification scenario (20% when verified)")
+    ).toHaveValue("incomplete");
+    await expect(
+      jordanPage.getByLabel("Identity ownership verification scenario (20% when verified)")
+    ).toHaveValue("incomplete");
+
+    await jordanPage
+      .getByLabel("Identity document verification scenario (20% when verified)")
+      .selectOption("pending");
+    await jordanPage
+      .getByLabel("Identity ownership verification scenario (20% when verified)")
+      .selectOption("verified");
+    await jordanPage.getByRole("button", { name: "Save simulated verification scenarios" }).click();
+    await expect(jordanPage.getByTestId("identity-profile-percent")).toHaveText("30%");
+  } finally {
+    await jordanContext.close();
+  }
+
+  // Avery still shows 100%
+  await page.reload();
+  await expect(page.getByTestId("applicant-profile-percent")).toHaveText("100%");
+
+  // Keep two stale tabs on /workspace/applicant/identity for landlord action denial & stale same-role check
+  const staleLandlordActionTab = await page.context().newPage();
+  await staleLandlordActionTab.goto("/workspace/applicant/identity");
+  await expect(
+    staleLandlordActionTab.getByRole("button", { name: "Save simulated verification scenarios" })
+  ).toBeVisible();
+
+  const staleSameRoleTab = await page.context().newPage();
+  await staleSameRoleTab.goto("/workspace/applicant/identity");
+  await expect(
+    staleSameRoleTab.getByRole("button", { name: "Save simulated verification scenarios" })
+  ).toBeVisible();
+
+  // 5. Sign out Avery, enroll Taylor (Landlord), verify 403 Access denied on page read & POST action
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/sign-in\?reason=signed-out/, { timeout: 15_000 });
+
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("taylor-chen");
+  await page.getByRole("button", { name: "Email and password · Demo" }).click();
+  await page.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+
+  const deniedIdentityResponse = await page.goto("/workspace/applicant/identity");
+  expect(deniedIdentityResponse?.status()).toBe(403);
+  await expect(page.getByRole("heading", { name: "Access denied" })).toBeVisible();
+
+  const deniedActionPromise = staleLandlordActionTab.waitForResponse(
+    (res) => res.request().method() === "POST" && res.url().includes("/workspace/applicant/identity")
+  );
+  await staleLandlordActionTab
+    .getByRole("button", { name: "Save simulated verification scenarios" })
+    .click();
+  const deniedActionResponse = await deniedActionPromise;
+  expect(deniedActionResponse.status()).toBe(403);
+  await expect(staleLandlordActionTab.getByRole("heading", { name: "Access denied" })).toBeVisible();
+  await staleLandlordActionTab.close();
+
+  // Stale same-role submission after enrolling fresh Avery does not mutate fresh Avery
+  await page.goto("/account");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/sign-in\?reason=signed-out/, { timeout: 15_000 });
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+  await page.getByRole("button", { name: "Google · Demo" }).click();
+  await page.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+
+  await staleSameRoleTab
+    .getByRole("button", { name: "Save simulated verification scenarios" })
+    .click();
+  await expect(staleSameRoleTab).toHaveURL(/\/workspace\/applicant\/identity\?notice=stale-session/, {
+    timeout: 15_000,
+  });
+  await expect(staleSameRoleTab.getByText(/earlier or signed-out session/i)).toBeVisible();
+  await expect(staleSameRoleTab.getByTestId("identity-profile-percent")).toHaveText("10%");
+  await expect(
+    staleSameRoleTab.getByLabel("Identity document verification scenario (20% when verified)")
+  ).toHaveValue("incomplete");
+  await staleSameRoleTab.close();
+
+  // 6. Verify separate eligibility screener, privacy disclosure, and intact anonymous draft
+  await page.goto("/eligibility");
+  await expect(
+    page.getByRole("heading", { name: "Preliminary eligibility", exact: true })
+  ).toBeVisible();
+
+  await page.goto("/privacy");
+  await expect(page.getByText("applicant_identity_verifications", { exact: true })).toBeVisible();
 
   await page.goto("/applicant/new-application");
   await expect(page.getByText("Sample agency Harbor County")).toBeVisible();

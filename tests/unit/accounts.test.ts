@@ -552,15 +552,15 @@ describe("sandbox account onboarding, verification, and sessions", () => {
     }
   });
 
-  it("calculates Phase 4A applicant profile weights accurately up to 60% with identity steps separate", () => {
+  it("calculates applicant profile weights up to 100% and counts 20% identity steps only when verified", () => {
     const base = calculateApplicantProfileProgress(
       { emailVerified: false, phoneVerified: false },
       { personalPreset: null, locationPreset: null, setupPreset: null }
     );
     expect(base.percent).toBe(10);
-    expect(base.maxReachablePercent).toBe(60);
-    expect(base.steps.filter((s) => s.future)).toHaveLength(2);
-    expect(base.steps.filter((s) => s.future).every((s) => s.status === "Future step")).toBe(true);
+    expect(base.maxReachablePercent).toBe(100);
+    expect(base.steps.filter((s) => s.identity)).toHaveLength(2);
+    expect(base.steps.filter((s) => s.identity).every((s) => s.status === "Incomplete")).toBe(true);
 
     expect(
       calculateApplicantProfileProgress(
@@ -583,16 +583,47 @@ describe("sandbox account onboarding, verification, and sessions", () => {
       ).percent
     ).toBe(40);
 
-    const maxPhase4A = calculateApplicantProfileProgress(
-      { emailVerified: true, phoneVerified: true },
-      { personalPreset: "household-avery", locationPreset: "wa-harbor", setupPreset: "en-email" }
+    const profileSixty = { personalPreset: "household-avery", locationPreset: "wa-harbor", setupPreset: "en-email" } as const;
+    const verifiedAccount = { emailVerified: true, phoneVerified: true };
+
+    expect(
+      calculateApplicantProfileProgress(verifiedAccount, profileSixty, {
+        documentStatus: "pending",
+        ownershipStatus: "manual-review",
+      }).percent
+    ).toBe(60);
+
+    expect(
+      calculateApplicantProfileProgress(verifiedAccount, profileSixty, {
+        documentStatus: "unsuccessful",
+        ownershipStatus: "incomplete",
+      }).percent
+    ).toBe(60);
+
+    expect(
+      calculateApplicantProfileProgress(verifiedAccount, profileSixty, {
+        documentStatus: "verified",
+        ownershipStatus: "pending",
+      }).percent
+    ).toBe(80);
+
+    expect(
+      calculateApplicantProfileProgress(verifiedAccount, profileSixty, {
+        documentStatus: "manual-review",
+        ownershipStatus: "verified",
+      }).percent
+    ).toBe(80);
+
+    const maxCompleted = calculateApplicantProfileProgress(verifiedAccount, profileSixty, {
+      documentStatus: "verified",
+      ownershipStatus: "verified",
+    });
+    expect(maxCompleted.percent).toBe(100);
+    expect(maxCompleted.steps.find((s) => s.key === "identityDocumentVerification")?.status).toBe(
+      "Verified"
     );
-    expect(maxPhase4A.percent).toBe(60);
-    expect(maxPhase4A.steps.find((s) => s.key === "identityDocumentVerification")?.status).toBe(
-      "Future step"
-    );
-    expect(maxPhase4A.steps.find((s) => s.key === "identityOwnershipVerification")?.status).toBe(
-      "Future step"
+    expect(maxCompleted.steps.find((s) => s.key === "identityOwnershipVerification")?.status).toBe(
+      "Verified"
     );
   });
 
@@ -889,6 +920,173 @@ describe("sandbox account onboarding, verification, and sessions", () => {
         progress: { percent: 40 },
       });
     } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("persists simulated identity verification scenarios per account, enforces role & revision checks, and reaches 100%", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-identity-"));
+    const dbPath = join(dir, "identity.sqlite");
+    const store = openAccountStore(dbPath);
+    const drafts = openDraftStore(dbPath);
+
+    try {
+      expect(store.getApplicantIdentityVerification("")).toEqual({
+        ok: false,
+        reason: "session",
+      });
+      expect(
+        store.saveApplicantIdentityVerification("", "00000000-0000-0000-0000-000000000000", {
+          expectedRevision: 0,
+          documentStatus: "verified",
+          ownershipStatus: "verified",
+        })
+      ).toEqual({ ok: false, reason: "session" });
+
+      const avery = store.enroll("avery-morgan", "google");
+      const jordan = store.enroll("jordan-lee", "login-gov");
+      const taylor = store.enroll("taylor-chen", "email-password");
+
+      // Landlord denied on both read and write
+      expect(store.getApplicantIdentityVerification(taylor.token)).toEqual({
+        ok: false,
+        reason: "role",
+      });
+      expect(
+        store.saveApplicantIdentityVerification(taylor.token, taylor.session.sessionId, {
+          expectedRevision: 0,
+          documentStatus: "verified",
+          ownershipStatus: "verified",
+        })
+      ).toEqual({ ok: false, reason: "role" });
+
+      // Invalid/stale bindings, stale revision, and unknown scenario rejected cleanly
+      expect(
+        store.saveApplicantIdentityVerification(avery.token, "not-a-uuid", {
+          expectedRevision: 0,
+          documentStatus: "verified",
+          ownershipStatus: "pending",
+        })
+      ).toEqual({ ok: false, reason: "invalid-session" });
+      expect(
+        store.saveApplicantIdentityVerification(avery.token, jordan.session.sessionId, {
+          expectedRevision: 0,
+          documentStatus: "verified",
+          ownershipStatus: "pending",
+        })
+      ).toEqual({ ok: false, reason: "conflict" });
+      expect(
+        store.saveApplicantIdentityVerification(avery.token, avery.session.sessionId, {
+          expectedRevision: "stale",
+          documentStatus: "verified",
+          ownershipStatus: "pending",
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+      expect(
+        store.saveApplicantIdentityVerification(avery.token, avery.session.sessionId, {
+          expectedRevision: 0,
+          documentStatus: "bogus",
+          ownershipStatus: "pending",
+        })
+      ).toEqual({ ok: false, reason: "invalid-input" });
+
+      // Bring Avery's account & profile to 60%
+      store.confirmEmail(avery.token, avery.session.sessionId);
+      store.confirmPhone(avery.token, avery.session.sessionId);
+      store.saveApplicantProfile(avery.token, avery.session.sessionId, {
+        expectedRevision: 0,
+        personalPreset: "household-avery",
+        locationPreset: "wa-harbor",
+        setupPreset: "en-email",
+      });
+
+      // Pending + manual-review contribute 0% (remains 60%)
+      expect(
+        store.saveApplicantIdentityVerification(avery.token, avery.session.sessionId, {
+          expectedRevision: 0,
+          documentStatus: "pending",
+          ownershipStatus: "manual-review",
+        })
+      ).toMatchObject({
+        ok: true,
+        identity: { revision: 1, documentStatus: "pending", ownershipStatus: "manual-review" },
+        progress: { percent: 60 },
+      });
+
+      // One verified + one unsuccessful adds only +20% (80%)
+      expect(
+        store.saveApplicantIdentityVerification(avery.token, avery.session.sessionId, {
+          expectedRevision: 1,
+          documentStatus: "verified",
+          ownershipStatus: "unsuccessful",
+        })
+      ).toMatchObject({
+        ok: true,
+        identity: { revision: 2, documentStatus: "verified", ownershipStatus: "unsuccessful" },
+        progress: { percent: 80 },
+      });
+
+      // Stale older-tab revision 1 rejected without overwriting verified/unsuccessful
+      expect(
+        store.saveApplicantIdentityVerification(avery.token, avery.session.sessionId, {
+          expectedRevision: 1,
+          documentStatus: "incomplete",
+          ownershipStatus: "incomplete",
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+
+      // Verifying both steps reaches 100%
+      expect(
+        store.saveApplicantIdentityVerification(avery.token, avery.session.sessionId, {
+          expectedRevision: 2,
+          documentStatus: "verified",
+          ownershipStatus: "verified",
+        })
+      ).toMatchObject({
+        ok: true,
+        identity: { revision: 3, documentStatus: "verified", ownershipStatus: "verified" },
+        progress: { percent: 100 },
+      });
+
+      // Jordan stays completely isolated at initial 10%
+      expect(store.getApplicantIdentityVerification(jordan.token)).toMatchObject({
+        ok: true,
+        identity: { revision: 0, documentStatus: "incomplete", ownershipStatus: "incomplete" },
+        progress: { percent: 10 },
+      });
+
+      // Survives sign-out + return-key restoration and reflects in getApplicantProfile too
+      const keyRes = store.issueReturnKey(avery.token, avery.session.sessionId);
+      expect(keyRes.ok).toBe(true);
+      if (!keyRes.ok) throw new Error("Expected return key");
+      expect(store.signOut(avery.token, avery.session.sessionId)).toBe("signed-out");
+      const returned = store.consumeReturnKey(keyRes.returnKey);
+      expect(returned.ok).toBe(true);
+      if (!returned.ok) throw new Error("Expected return login");
+      expect(store.getApplicantIdentityVerification(returned.token)).toMatchObject({
+        ok: true,
+        identity: { revision: 3, documentStatus: "verified", ownershipStatus: "verified" },
+        progress: { percent: 100 },
+      });
+      expect(store.getApplicantProfile(returned.token)).toMatchObject({
+        ok: true,
+        progress: { percent: 100 },
+      });
+
+      // Anonymous drafts remain strictly isolated
+      const draftToken = drafts.start("harbor");
+      const draftOwner = drafts.session(draftToken)!.owner;
+      expect(
+        drafts.save(draftToken, 0, { months: 3, reason: "lost-income" }, { owner: draftOwner, draftId: "" })
+      ).toBe("saved");
+      expect(store.getApplicantIdentityVerification(draftToken)).toEqual({
+        ok: false,
+        reason: "session",
+      });
+      expect(drafts.read(draftToken)).toMatchObject({ months: 3, reason: "lost-income" });
+    } finally {
+      drafts.close();
       store.close();
       rmSync(dir, { recursive: true, force: true });
     }
