@@ -14,9 +14,13 @@ import { fictionalPrograms, getProgramById } from "@/lib/programs";
 import {
   resetApplicantAccountDraft,
   saveApplicantAccountDraft,
-  signOutAccount,
   startApplicantAccountDraft,
 } from "./actions";
+import {
+  AccountDraftSummaryCard,
+  AccountReceiptCard,
+  RelatedProtectedDraftLinks,
+} from "./applicant-draft-summary";
 import { accountCookie, accountPresets } from "./config";
 import { requireSandboxRole } from "./session";
 import { accountStore } from "./store";
@@ -25,6 +29,8 @@ const noticeMessages: Record<string, string> = {
   started: "Protected synthetic draft started for your signed-in applicant account.",
   saved: "Protected synthetic draft saved to SQLite on the server.",
   reset: "Protected draft cleared. Choose another supported fictional programme when ready.",
+  "already-submitted":
+    "This sample application was already submitted and is now read-only. Reopen your confirmation receipt below.",
   conflict:
     "This protected draft changed in another tab or browser window. Your latest server draft was preserved—review the updated values or refresh before saving again.",
   invalid: "Choose sample values allowed by the selected fictional agency programme rules.",
@@ -142,6 +148,28 @@ export async function ApplicantDraftView({
             </div>
           </form>
         </section>
+      ) : draft.status === "submitted" ? (
+        <div className="stack">
+          <div className="status-banner" role="status">
+            <strong>Read-only submitted application:</strong> This synthetic draft was submitted (Demo)
+            and is locked for editing. Reopen your confirmation receipt or summary below.
+          </div>
+          <AccountReceiptCard account={account} receipt={draft} />
+          <AccountDraftSummaryCard
+            account={account}
+            draft={draft}
+            completionPercent={completionPercent}
+            showSteps
+          />
+          <div className="actions">
+            <Link className="button" href={`/workspace/applicant/draft/receipt?id=${draft.id}`}>
+              Open confirmation receipt
+            </Link>
+            <Link className="button secondary" href="/workspace/applicant">
+              Back to protected applicant workspace
+            </Link>
+          </div>
+        </div>
       ) : (
         <div className="stack">
           <section className="card stack" aria-labelledby="account-draft-summary-heading">
@@ -342,6 +370,9 @@ export async function ApplicantDraftView({
                 <button className="button" type="submit">
                   Save protected draft
                 </button>
+                <Link className="button secondary" href="/workspace/applicant/draft/review">
+                  Review &amp; simulated submit
+                </Link>
                 <Link className="button secondary" href="/workspace/applicant">
                   Back to protected applicant workspace
                 </Link>
@@ -351,27 +382,7 @@ export async function ApplicantDraftView({
         </div>
       )}
 
-      <section className="card stack">
-        <h2>Related pages (kept separate)</h2>
-        <div className="actions">
-          <Link className="button secondary" href="/workspace/applicant/profile">
-            Synthetic applicant profile
-          </Link>
-          <Link className="button secondary" href="/eligibility">
-            Check preliminary eligibility
-          </Link>
-          <Link className="button secondary" href="/applicant/new-application">
-            Open anonymous draft workspace
-          </Link>
-          <form action={signOutAccount}>
-            <input type="hidden" name="sessionId" value={session.sessionId} />
-            <input type="hidden" name="returnTo" value="/workspace/applicant/draft" />
-            <button className="button secondary" type="submit">
-              Sign out
-            </button>
-          </form>
-        </div>
-      </section>
+      <RelatedProtectedDraftLinks sessionId={session.sessionId} returnTo="/workspace/applicant/draft" />
     </div>
   );
 }

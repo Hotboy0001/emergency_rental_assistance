@@ -1726,3 +1726,249 @@ test("protected applicant draft saves sample details per agency, handles two-tab
   await expect(page.getByText("Sample agency Harbor County")).toBeVisible();
   await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");
 });
+
+test("protected applicant draft review enforces incomplete, stale, and duplicate submissions and restricts receipts to the submitting owner", async ({
+  browser,
+  page,
+}) => {
+  test.setTimeout(180_000);
+
+  // 1. Signed-out visitors to protected review and receipt redirect to sign-in
+  await page.goto("/workspace/applicant/draft/review");
+  await expect(page).toHaveURL(/\/sign-in\?reason=signin-required/, { timeout: 15_000 });
+  await page.goto("/workspace/applicant/draft/receipt");
+  await expect(page).toHaveURL(/\/sign-in\?reason=signin-required/, { timeout: 15_000 });
+
+  // 2. Keep an anonymous draft session separate at /applicant/new-application
+  await page.goto("/applicant/new-application");
+  await page.getByLabel("Sample agency").selectOption("harbor");
+  await page.getByRole("button", { name: "Start a demo draft" }).click();
+  await page.getByLabel("Months of outstanding rent").selectOption("3");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible({ timeout: 15_000 });
+
+  // 3. Enroll Avery (Applicant), issue a return key, and start Cedar City draft
+  await page.goto("/sign-in");
+  await expect(page.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+  await page.getByRole("button", { name: "Google · Demo" }).click();
+  await page.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+
+  await page.getByRole("button", { name: "Generate sandbox return key" }).click();
+  const averyReturnKey =
+    (await page.getByTestId("issued-return-key").textContent())?.trim() ?? "";
+  expect(averyReturnKey).toMatch(/^HBRK-/);
+
+  await page.goto("/workspace/applicant/draft");
+  await page.getByLabel("Supported fictional programme", { exact: true }).selectOption("cedar");
+  await page.getByRole("button", { name: "Start protected sample draft" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft\?notice=started/, {
+    timeout: 15_000,
+  });
+  const averyDraftId = (await page.getByTestId("account-draft-id").textContent())?.trim() ?? "";
+  expect(averyDraftId).toMatch(/^[0-9a-f-]{36}$/i);
+
+  // Incomplete draft submission is rejected (missing required fields)
+  await page.getByRole("link", { name: "Review & simulated submit" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft\/review/, { timeout: 15_000 });
+  await expect(page.getByTestId("review-missing-fields")).toBeVisible();
+  await page
+    .getByLabel(
+      "I understand this is a synthetic prototype draft and not a real assistance application."
+    )
+    .check();
+  await page.getByRole("button", { name: "Submit sample application (Demo)" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft\/review\?notice=incomplete/, {
+    timeout: 15_000,
+  });
+
+  // Fill all 7 draft fields and save (v2)
+  await page.getByRole("link", { name: "Edit draft details" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft/, { timeout: 15_000 });
+  await page.getByLabel("Months of outstanding rent").selectOption("2");
+  await page.getByLabel("Reason for requesting help").selectOption("lost-income");
+  await page.getByLabel("Sample household size").selectOption("2");
+  await page.getByLabel("Synthetic monthly household income").selectOption("under-2000");
+  await page.getByLabel("Sample past-due rent balance (USD, 0–25,000)").fill("1800");
+  await page.getByLabel("Synthetic applicant profile preset").selectOption("avery-morgan");
+  await page.getByLabel("Synthetic landlord / property preset").selectOption("cedar-commons");
+  await page.getByRole("button", { name: "Save protected draft" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft\?notice=saved/, { timeout: 15_000 });
+
+  // Submitting without checking the declaration box is also rejected as incomplete
+  await page.getByRole("link", { name: "Review & simulated submit" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft\/review/, { timeout: 15_000 });
+  await page.getByRole("button", { name: "Submit sample application (Demo)" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft\/review\?notice=incomplete/, {
+    timeout: 15_000,
+  });
+
+  // 4. Stale review submission check: open Tab B at v2 while Tab A edits & saves v3
+  const staleReviewTab = await page.context().newPage();
+  await staleReviewTab.goto("/workspace/applicant/draft/review");
+  await expect(staleReviewTab.getByTestId("summary-draft-months")).toHaveText("2");
+
+  await page.goto("/workspace/applicant/draft");
+  await page.getByLabel("Months of outstanding rent").selectOption("3");
+  await page.getByLabel("Sample past-due rent balance (USD, 0–25,000)").fill("2400");
+  await page.getByRole("button", { name: "Save protected draft" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft\?notice=saved/, { timeout: 15_000 });
+  await expect(page.getByTestId("account-draft-revision")).toHaveText("v3");
+
+  await staleReviewTab
+    .getByLabel(
+      "I understand this is a synthetic prototype draft and not a real assistance application."
+    )
+    .check();
+  await staleReviewTab.getByRole("button", { name: "Submit sample application (Demo)" }).click();
+  await expect(staleReviewTab).toHaveURL(/\/workspace\/applicant\/draft\/review\?notice=conflict/, {
+    timeout: 15_000,
+  });
+  await expect(staleReviewTab.getByTestId("summary-draft-months")).toHaveText("3");
+  await expect(staleReviewTab.getByTestId("summary-draft-rent-arrears")).toHaveText("$2,400");
+
+  // 5. Duplicate submission check + capture stale landlord submit tab at v3 BEFORE submitting
+  const duplicateSubmitTab = await page.context().newPage();
+  await duplicateSubmitTab.goto("/workspace/applicant/draft/review");
+  await expect(duplicateSubmitTab.getByTestId("summary-draft-rent-arrears")).toHaveText("$2,400");
+
+  const staleLandlordSubmitTab = await page.context().newPage();
+  await staleLandlordSubmitTab.goto("/workspace/applicant/draft/review");
+  await staleLandlordSubmitTab
+    .getByLabel(
+      "I understand this is a synthetic prototype draft and not a real assistance application."
+    )
+    .check();
+
+  await staleReviewTab
+    .getByLabel(
+      "I understand this is a synthetic prototype draft and not a real assistance application."
+    )
+    .check();
+  await staleReviewTab.getByRole("button", { name: "Submit sample application (Demo)" }).click();
+  await expect(staleReviewTab).toHaveURL(
+    new RegExp(`/workspace/applicant/draft/receipt\\?id=${averyDraftId}&notice=submitted`),
+    { timeout: 15_000 }
+  );
+  const confirmationCode =
+    (await staleReviewTab.getByTestId("account-receipt-code").textContent())?.trim() ?? "";
+  const submittedAt =
+    (await staleReviewTab.getByTestId("account-receipt-submitted-at").textContent())?.trim() ?? "";
+  expect(confirmationCode).toMatch(/^HB-SIM-[A-F0-9]{8}$/);
+  expect(submittedAt.length).toBeGreaterThan(10);
+  await staleReviewTab.close();
+
+  // Duplicate submit from second v3 review tab returns same receipt & code without creating a second submission
+  await duplicateSubmitTab
+    .getByLabel(
+      "I understand this is a synthetic prototype draft and not a real assistance application."
+    )
+    .check();
+  await duplicateSubmitTab.getByRole("button", { name: "Submit sample application (Demo)" }).click();
+  await expect(duplicateSubmitTab).toHaveURL(
+    new RegExp(`/workspace/applicant/draft/receipt\\?id=${averyDraftId}&notice=already-submitted`),
+    { timeout: 15_000 }
+  );
+  await expect(duplicateSubmitTab.getByTestId("account-receipt-code")).toHaveText(confirmationCode);
+  await expect(duplicateSubmitTab.getByTestId("account-receipt-submitted-at")).toHaveText(
+    submittedAt
+  );
+  await duplicateSubmitTab.close();
+
+  // Submitted draft is now read-only at /workspace/applicant/draft
+  await page.goto("/workspace/applicant/draft");
+  await expect(page.getByTestId("account-receipt-code")).toHaveText(confirmationCode);
+  await expect(page.getByRole("button", { name: "Save protected draft" })).toHaveCount(0);
+
+  // 6. Sign out Avery -> confirm receipt requires sign-in -> return via key -> reopen receipt
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/sign-in\?reason=signed-out/, { timeout: 15_000 });
+  await page.goto(`/workspace/applicant/draft/receipt?id=${averyDraftId}`);
+  await expect(page).toHaveURL(/\/sign-in\?reason=signin-required/, { timeout: 15_000 });
+
+  await page.getByLabel("Sandbox return key").fill(averyReturnKey);
+  await page.getByRole("button", { name: "Return with sandbox key" }).click();
+  await expect(page).toHaveURL(/\/account\?notice=returned/, { timeout: 15_000 });
+
+  await page.getByRole("link", { name: "Open protected applicant workspace" }).click();
+  await expect(page.getByTestId("workspace-draft-status")).toHaveText(
+    "Cedar City · Submitted (Demo)"
+  );
+  await page.getByRole("link", { name: "View submitted receipt" }).click();
+  await expect(page).toHaveURL(
+    new RegExp(`/workspace/applicant/draft/receipt\\?id=${averyDraftId}`),
+    { timeout: 15_000 }
+  );
+  await expect(page.getByTestId("account-receipt-code")).toHaveText(confirmationCode);
+  await expect(page.getByTestId("account-receipt-submitted-at")).toHaveText(submittedAt);
+  await expect(page.getByTestId("summary-draft-months")).toHaveText("3");
+  await expect(page.getByTestId("summary-draft-rent-arrears")).toHaveText("$2,400");
+  await expect(page.getByTestId("summary-draft-declaration")).toHaveText(
+    "Confirmed (Synthetic prototype)"
+  );
+
+  // 7. Owner-only receipt access: another applicant (Jordan) gets 403 on Avery's receipt URL & sees no receipt on /receipt
+  const jordanContext = await browser.newContext();
+  try {
+    const jordanPage = await jordanContext.newPage();
+    await jordanPage.goto("/sign-in");
+    await expect(jordanPage.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+    await jordanPage.getByRole("button", { name: "Continue past demo check" }).click();
+    await jordanPage.getByLabel("Synthetic account preset").selectOption("jordan-lee");
+    await jordanPage.getByRole("button", { name: "Login.gov · Demo" }).click();
+    await jordanPage.getByRole("button", { name: "Start fresh sample account" }).click();
+    await expect(jordanPage).toHaveURL(/\/account/, { timeout: 15_000 });
+
+    const crossOwnerReceipt = await jordanPage.goto(
+      `/workspace/applicant/draft/receipt?id=${averyDraftId}`
+    );
+    expect(crossOwnerReceipt?.status()).toBe(403);
+    await expect(jordanPage.getByRole("heading", { name: "Access denied" })).toBeVisible();
+
+    await jordanPage.goto("/workspace/applicant/draft/receipt");
+    await expect(
+      jordanPage.getByRole("heading", { name: "No submitted sample application for this account yet" })
+    ).toBeVisible();
+  } finally {
+    await jordanContext.close();
+  }
+
+  // Landlord (Taylor) gets 403 on review GET, receipt GET, and stale submit POST
+  await page.goto("/account");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/sign-in\?reason=signed-out/, { timeout: 15_000 });
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("taylor-chen");
+  await page.getByRole("button", { name: "Email and password · Demo" }).click();
+  await page.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+
+  const landlordReviewRes = await page.goto("/workspace/applicant/draft/review");
+  expect(landlordReviewRes?.status()).toBe(403);
+  await expect(page.getByRole("heading", { name: "Access denied" })).toBeVisible();
+
+  const landlordReceiptRes = await page.goto(
+    `/workspace/applicant/draft/receipt?id=${averyDraftId}`
+  );
+  expect(landlordReceiptRes?.status()).toBe(403);
+  await expect(page.getByRole("heading", { name: "Access denied" })).toBeVisible();
+
+  const deniedPostPromise = staleLandlordSubmitTab.waitForResponse(
+    (res) =>
+      res.request().method() === "POST" && res.url().includes("/workspace/applicant/draft/review")
+  );
+  await staleLandlordSubmitTab
+    .getByRole("button", { name: "Submit sample application (Demo)" })
+    .click();
+  const deniedPostRes = await deniedPostPromise;
+  expect(deniedPostRes.status()).toBe(403);
+  await expect(staleLandlordSubmitTab.getByRole("heading", { name: "Access denied" })).toBeVisible();
+  await staleLandlordSubmitTab.close();
+
+  // 8. Anonymous draft session at /applicant/new-application stays intact
+  await page.goto("/applicant/new-application");
+  await expect(page.getByText("Sample agency Harbor County")).toBeVisible();
+  await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");
+});

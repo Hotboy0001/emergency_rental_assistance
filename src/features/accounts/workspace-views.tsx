@@ -215,19 +215,43 @@ export async function ProtectedWorkspaceView({
               data-testid="workspace-draft-status"
             >
               {applicantDraft.draft
-                ? `${agencies[applicantDraft.draft.agency].name} · ${applicantDraft.completionPercent}%`
+                ? applicantDraft.draft.status === "submitted"
+                  ? `${agencies[applicantDraft.draft.agency].name} · Submitted (Demo)`
+                  : `${agencies[applicantDraft.draft.agency].name} · ${applicantDraft.completionPercent}%`
                 : "Not started"}
             </span>
           </div>
           <p className="field-hint">
             Choose a supported fictional programme, save synthetic household and rent details to your
-            applicant account, and resume after signing out. Anonymous drafts (<code>hb_draft_session</code>)
-            stay separate at the public demo draft workspace.
+            applicant account, review and simulate submission, and reopen your confirmation receipt
+            after signing out. Anonymous drafts (<code>hb_draft_session</code>) stay separate at the
+            public demo draft workspace.
           </p>
           <div className="actions">
-            <Link className="button" href="/workspace/applicant/draft">
-              Open protected draft workspace
-            </Link>
+            {applicantDraft.draft?.status === "submitted" ? (
+              <>
+                <Link
+                  className="button"
+                  href={`/workspace/applicant/draft/receipt?id=${applicantDraft.draft.id}`}
+                >
+                  View submitted receipt
+                </Link>
+                <Link className="button secondary" href="/workspace/applicant/draft/review">
+                  Review submitted summary
+                </Link>
+              </>
+            ) : (
+              <>
+                <Link className="button" href="/workspace/applicant/draft">
+                  Open protected draft workspace
+                </Link>
+                {applicantDraft.draft && (
+                  <Link className="button secondary" href="/workspace/applicant/draft/review">
+                    Review &amp; simulated submit
+                  </Link>
+                )}
+              </>
+            )}
           </div>
         </section>
       )}

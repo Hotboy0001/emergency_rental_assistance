@@ -5,10 +5,12 @@ import { DatabaseSync } from "node:sqlite";
 import {
   draftCompletion,
   isAgency,
+  isDraftComplete,
   isUuid,
   parseExtendedDraft,
   type Agency,
   type ApplicantPreset,
+  type DraftStatus,
   type IncomeBand,
   type LandlordPreset,
 } from "../drafts/config";
@@ -145,6 +147,10 @@ export type AccountApplicationDraft = {
   rentArrears: number | null;
   applicantPreset: ApplicantPreset | null;
   landlordPreset: LandlordPreset | null;
+  declaration: boolean;
+  status: DraftStatus;
+  confirmationCode: string | null;
+  submittedAt: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -159,7 +165,48 @@ export type AccountDraftOutcome =
     }
   | {
       ok: false;
-      reason: "session" | "role" | "invalid-session" | "conflict" | "revision-conflict" | "invalid-input";
+      reason:
+        | "session"
+        | "role"
+        | "invalid-session"
+        | "conflict"
+        | "revision-conflict"
+        | "invalid-input"
+        | "already-submitted";
+    };
+
+export type AccountDraftSubmitOutcome =
+  | {
+      ok: true;
+      alreadySubmitted: boolean;
+      account: SandboxAccount;
+      session: { sessionId: string; createdAt: string; expiresAt: number };
+      draft: AccountApplicationDraft;
+      completionPercent: number;
+    }
+  | {
+      ok: false;
+      reason:
+        | "session"
+        | "role"
+        | "invalid-session"
+        | "conflict"
+        | "revision-conflict"
+        | "invalid-input"
+        | "incomplete";
+    };
+
+export type AccountReceiptOutcome =
+  | {
+      ok: true;
+      account: SandboxAccount;
+      session: { sessionId: string; createdAt: string; expiresAt: number };
+      receipt: AccountApplicationDraft | null;
+      completionPercent: number;
+    }
+  | {
+      ok: false;
+      reason: "session" | "role" | "forbidden";
     };
 
 function isSupportedDraftAgency(value: unknown): value is Agency {
@@ -269,6 +316,10 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
       rent_arrears INTEGER,
       applicant_preset TEXT,
       landlord_preset TEXT,
+      declaration INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'draft',
+      confirmation_code TEXT,
+      submitted_at TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       FOREIGN KEY (account_id) REFERENCES sandbox_accounts (id) ON DELETE CASCADE
@@ -280,6 +331,22 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     .all() as Array<{ name: string }>;
   if (!profileColumns.some((column) => column.name === "revision")) {
     db.exec("ALTER TABLE applicant_profiles ADD COLUMN revision INTEGER NOT NULL DEFAULT 1");
+  }
+
+  const accountDraftColumns = db
+    .prepare("PRAGMA table_info(account_application_drafts)")
+    .all() as Array<{ name: string }>;
+  if (!accountDraftColumns.some((column) => column.name === "declaration")) {
+    db.exec("ALTER TABLE account_application_drafts ADD COLUMN declaration INTEGER NOT NULL DEFAULT 0");
+  }
+  if (!accountDraftColumns.some((column) => column.name === "status")) {
+    db.exec("ALTER TABLE account_application_drafts ADD COLUMN status TEXT NOT NULL DEFAULT 'draft'");
+  }
+  if (!accountDraftColumns.some((column) => column.name === "confirmation_code")) {
+    db.exec("ALTER TABLE account_application_drafts ADD COLUMN confirmation_code TEXT");
+  }
+  if (!accountDraftColumns.some((column) => column.name === "submitted_at")) {
+    db.exec("ALTER TABLE account_application_drafts ADD COLUMN submitted_at TEXT");
   }
 
   function mapAccountRow(row: {
@@ -1098,10 +1165,6 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     if (!draft) return 0;
     return draftCompletion({
       ...draft,
-      declaration: false,
-      status: "draft",
-      confirmationCode: null,
-      submittedAt: null,
     }).percent;
   }
 
@@ -1111,7 +1174,9 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
         `
         SELECT
           id, agency, revision, months, reason, household_size, income_band,
-          rent_arrears, applicant_preset, landlord_preset, created_at, updated_at
+          rent_arrears, applicant_preset, landlord_preset,
+          declaration, status, confirmation_code, submitted_at,
+          created_at, updated_at
         FROM account_application_drafts
         WHERE account_id = ?
       `
@@ -1128,6 +1193,10 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
           rent_arrears: number | null;
           applicant_preset: string | null;
           landlord_preset: string | null;
+          declaration: number;
+          status: string;
+          confirmation_code: string | null;
+          submitted_at: string | null;
           created_at: string;
           updated_at: string;
         }
@@ -1145,6 +1214,10 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
       rentArrears: row.rent_arrears ?? null,
       applicantPreset: (row.applicant_preset as ApplicantPreset | null) ?? null,
       landlordPreset: (row.landlord_preset as LandlordPreset | null) ?? null,
+      declaration: Boolean(row.declaration),
+      status: row.status === "submitted" ? "submitted" : "draft",
+      confirmationCode: row.confirmation_code ?? null,
+      submittedAt: row.submitted_at ?? null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -1215,8 +1288,9 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
         INSERT INTO account_application_drafts (
           account_id, id, agency, revision, months, reason,
           household_size, income_band, rent_arrears, applicant_preset, landlord_preset,
+          declaration, status, confirmation_code, submitted_at,
           created_at, updated_at
-        ) VALUES (?, ?, ?, 1, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?, ?)
+        ) VALUES (?, ?, ?, 1, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, 'draft', NULL, NULL, ?, ?)
       `
       ).run(resolved.account.id, id, agency, nowIso, nowIso);
 
@@ -1232,6 +1306,10 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
         rentArrears: null,
         applicantPreset: null,
         landlordPreset: null,
+        declaration: false,
+        status: "draft",
+        confirmationCode: null,
+        submittedAt: null,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -1293,6 +1371,10 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
         db.exec("ROLLBACK");
         return { ok: false, reason: "revision-conflict" };
       }
+      if (current.status === "submitted") {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "already-submitted" };
+      }
 
       const parsed = parseExtendedDraft(current.agency, {
         months: input.months,
@@ -1324,8 +1406,9 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
             rent_arrears = ?,
             applicant_preset = ?,
             landlord_preset = ?,
+            declaration = 0,
             updated_at = ?
-          WHERE account_id = ? AND id = ? AND agency = ? AND revision = ?
+          WHERE account_id = ? AND id = ? AND agency = ? AND revision = ? AND status = 'draft'
         `
         )
         .run(
@@ -1360,6 +1443,7 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
         rentArrears: parsed.rentArrears ?? null,
         applicantPreset: parsed.applicantPreset ?? null,
         landlordPreset: parsed.landlordPreset ?? null,
+        declaration: false,
         updatedAt: nowIso,
       };
     } catch (error) {
@@ -1412,12 +1496,16 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
         db.exec("ROLLBACK");
         return { ok: false, reason: "revision-conflict" };
       }
+      if (current.status === "submitted") {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "already-submitted" };
+      }
 
       const deleted = db
         .prepare(
           `
           DELETE FROM account_application_drafts
-          WHERE account_id = ? AND id = ? AND agency = ? AND revision = ?
+          WHERE account_id = ? AND id = ? AND agency = ? AND revision = ? AND status = 'draft'
         `
         )
         .run(resolved.account.id, current.id, current.agency, current.revision);
@@ -1439,6 +1527,180 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
       session: resolved.session,
       draft: null,
       completionPercent: 0,
+    };
+  }
+
+  function submitApplicantAccountDraft(
+    token: unknown,
+    expectedSessionId: unknown,
+    input: {
+      expectedDraftId: unknown;
+      expectedAgency: unknown;
+      expectedRevision: unknown;
+      declaration: unknown;
+    }
+  ): AccountDraftSubmitOutcome {
+    const expectedRevision = parseProfileRevision(input.expectedRevision);
+    const declared =
+      input.declaration === "on" || input.declaration === "true" || input.declaration === true;
+    let resolved: ResolvedAccountSession | undefined;
+    let submittedDraft: AccountApplicationDraft | undefined;
+    let alreadySubmitted = false;
+
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const now = nowSeconds();
+      const guard = checkApplicantDraftGuard(token, expectedSessionId, now);
+      if (!guard.ok) {
+        db.exec("ROLLBACK");
+        return guard;
+      }
+      resolved = guard.resolved;
+
+      const current = readAccountDraftRow(resolved.account.id);
+      if (
+        !current ||
+        !isUuid(input.expectedDraftId) ||
+        !isSupportedDraftAgency(input.expectedAgency) ||
+        expectedRevision === undefined ||
+        expectedRevision < 1 ||
+        current.id !== input.expectedDraftId ||
+        current.agency !== input.expectedAgency
+      ) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "revision-conflict" };
+      }
+
+      if (current.status === "submitted") {
+        if (expectedRevision !== current.revision && expectedRevision !== current.revision - 1) {
+          db.exec("ROLLBACK");
+          return { ok: false, reason: "revision-conflict" };
+        }
+        if (!declared) {
+          db.exec("ROLLBACK");
+          return { ok: false, reason: "incomplete" };
+        }
+        db.exec("COMMIT");
+        submittedDraft = current;
+        alreadySubmitted = true;
+      } else {
+        if (current.revision !== expectedRevision) {
+          db.exec("ROLLBACK");
+          return { ok: false, reason: "revision-conflict" };
+        }
+
+        const parsed = parseExtendedDraft(current.agency, {
+          months: current.months === null ? "" : String(current.months),
+          reason: current.reason ?? "",
+          householdSize: current.householdSize === null ? "" : String(current.householdSize),
+          incomeBand: current.incomeBand ?? "",
+          rentArrears: current.rentArrears === null ? "" : String(current.rentArrears),
+          applicantPreset: current.applicantPreset ?? "",
+          landlordPreset: current.landlordPreset ?? "",
+          declaration: declared,
+        });
+        if (!parsed) {
+          db.exec("ROLLBACK");
+          return { ok: false, reason: "invalid-input" };
+        }
+        if (!isDraftComplete(parsed)) {
+          db.exec("ROLLBACK");
+          return { ok: false, reason: "incomplete" };
+        }
+
+        const nowIso = new Date(now * 1000).toISOString();
+        const confirmationCode = `HB-SIM-${randomBytes(4).toString("hex").toUpperCase()}`;
+        const nextRevision = current.revision + 1;
+        const updated = db
+          .prepare(
+            `
+            UPDATE account_application_drafts
+            SET
+              declaration = 1,
+              status = 'submitted',
+              confirmation_code = ?,
+              submitted_at = ?,
+              revision = ?,
+              updated_at = ?
+            WHERE account_id = ? AND id = ? AND agency = ? AND revision = ? AND status = 'draft'
+          `
+          )
+          .run(
+            confirmationCode,
+            nowIso,
+            nextRevision,
+            nowIso,
+            resolved.account.id,
+            current.id,
+            current.agency,
+            current.revision
+          );
+
+        if (updated.changes !== 1) {
+          db.exec("ROLLBACK");
+          return { ok: false, reason: "revision-conflict" };
+        }
+
+        db.exec("COMMIT");
+        submittedDraft = {
+          ...current,
+          declaration: true,
+          status: "submitted",
+          confirmationCode,
+          submittedAt: nowIso,
+          revision: nextRevision,
+          updatedAt: nowIso,
+        };
+      }
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+
+    return {
+      ok: true,
+      alreadySubmitted,
+      account: resolved.account,
+      session: resolved.session,
+      draft: submittedDraft,
+      completionPercent: draftCompletionPercent(submittedDraft),
+    };
+  }
+
+  function getApplicantAccountReceipt(
+    token: unknown,
+    requestedDraftId?: unknown
+  ): AccountReceiptOutcome {
+    const resolved = resolveSession(token);
+    if (!resolved) return { ok: false, reason: "session" };
+    if (resolved.account.role !== "applicant") return { ok: false, reason: "role" };
+
+    const current = readAccountDraftRow(resolved.account.id);
+    if (requestedDraftId !== undefined) {
+      if (
+        !isUuid(requestedDraftId) ||
+        !current ||
+        current.id !== requestedDraftId ||
+        current.status !== "submitted"
+      ) {
+        return { ok: false, reason: "forbidden" };
+      }
+      return {
+        ok: true,
+        account: resolved.account,
+        session: resolved.session,
+        receipt: current,
+        completionPercent: draftCompletionPercent(current),
+      };
+    }
+
+    const receipt = current?.status === "submitted" ? current : null;
+    return {
+      ok: true,
+      account: resolved.account,
+      session: resolved.session,
+      receipt,
+      completionPercent: draftCompletionPercent(receipt),
     };
   }
 
@@ -1465,6 +1727,8 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     startApplicantAccountDraft,
     saveApplicantAccountDraft,
     resetApplicantAccountDraft,
+    submitApplicantAccountDraft,
+    getApplicantAccountReceipt,
   };
 }
 

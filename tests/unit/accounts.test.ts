@@ -1356,4 +1356,354 @@ describe("sandbox account onboarding, verification, and sessions", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("validates completeness, declaration, ownership, agency, session, and revisions on draft submit, handles duplicate submission, and restricts receipts to the owner", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-acct-submit-"));
+    let currentTime = 1_700_000_000;
+    const store = openAccountStore(join(dir, "accounts.sqlite"), {
+      nowSeconds: () => currentTime,
+    });
+    const anonDrafts = openDraftStore(join(dir, "anon-drafts.sqlite"));
+
+    try {
+      const avery = store.enroll("avery-morgan", "google");
+      const jordan = store.enroll("jordan-lee", "login-gov");
+      const taylor = store.enroll("taylor-chen", "email-password");
+
+      const started = store.startApplicantAccountDraft(
+        avery.token,
+        avery.session.sessionId,
+        "cedar"
+      );
+      if (!started.ok || !started.draft) throw new Error("Expected started draft");
+      const draftId = started.draft.id;
+
+      // Partial save (missing fields + zero rent arrears -> incomplete on submit)
+      const partial = store.saveApplicantAccountDraft(avery.token, avery.session.sessionId, {
+        expectedDraftId: draftId,
+        expectedAgency: "cedar",
+        expectedRevision: 1,
+        months: "2",
+        reason: "lost-income",
+        householdSize: "2",
+        incomeBand: "under-2000",
+        rentArrears: "0",
+        applicantPreset: "avery-morgan",
+        landlordPreset: "",
+      });
+      expect(partial).toMatchObject({ ok: true, draft: { revision: 2 }, completionPercent: 65 });
+
+      expect(
+        store.submitApplicantAccountDraft(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 2,
+          declaration: true,
+        })
+      ).toEqual({ ok: false, reason: "incomplete" });
+
+      // Complete all 7 fields -> revision 3 (85%)
+      const complete = store.saveApplicantAccountDraft(avery.token, avery.session.sessionId, {
+        expectedDraftId: draftId,
+        expectedAgency: "cedar",
+        expectedRevision: 2,
+        months: "2",
+        reason: "lost-income",
+        householdSize: "2",
+        incomeBand: "under-2000",
+        rentArrears: "1500",
+        applicantPreset: "avery-morgan",
+        landlordPreset: "cedar-commons",
+      });
+      expect(complete).toMatchObject({ ok: true, draft: { revision: 3 }, completionPercent: 85 });
+
+      // Missing sample declaration blocks submit
+      expect(
+        store.submitApplicantAccountDraft(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 3,
+          declaration: false,
+        })
+      ).toEqual({ ok: false, reason: "incomplete" });
+
+      // Landlord, wrong applicant owner, wrong agency, and mismatched session are denied
+      expect(
+        store.submitApplicantAccountDraft(taylor.token, taylor.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 3,
+          declaration: true,
+        })
+      ).toEqual({ ok: false, reason: "role" });
+      expect(
+        store.submitApplicantAccountDraft(jordan.token, jordan.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 3,
+          declaration: true,
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+      expect(
+        store.submitApplicantAccountDraft(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "harbor",
+          expectedRevision: 3,
+          declaration: true,
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+      expect(
+        store.submitApplicantAccountDraft(avery.token, jordan.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 3,
+          declaration: true,
+        })
+      ).toEqual({ ok: false, reason: "conflict" });
+
+      // Save newer edit (revision 4) then verify stale revision 3 submit fails & preserves revision 4
+      const newer = store.saveApplicantAccountDraft(avery.token, avery.session.sessionId, {
+        expectedDraftId: draftId,
+        expectedAgency: "cedar",
+        expectedRevision: 3,
+        months: "3",
+        reason: "lost-income",
+        householdSize: "3",
+        incomeBand: "2000-3500",
+        rentArrears: "2400",
+        applicantPreset: "avery-morgan",
+        landlordPreset: "cedar-commons",
+      });
+      expect(newer).toMatchObject({ ok: true, draft: { revision: 4 }, completionPercent: 85 });
+
+      expect(
+        store.submitApplicantAccountDraft(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 3,
+          declaration: true,
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+      expect(store.getApplicantAccountDraft(avery.token)).toMatchObject({
+        ok: true,
+        draft: { revision: 4, status: "draft", months: 3, rentArrears: 2400, householdSize: 3 },
+      });
+
+      // Valid submission at revision 4 -> revision 5 (100%) with single confirmation reference
+      currentTime += 30;
+      const submitted = store.submitApplicantAccountDraft(avery.token, avery.session.sessionId, {
+        expectedDraftId: draftId,
+        expectedAgency: "cedar",
+        expectedRevision: 4,
+        declaration: "on",
+      });
+      expect(submitted).toMatchObject({
+        ok: true,
+        alreadySubmitted: false,
+        completionPercent: 100,
+        draft: {
+          id: draftId,
+          agency: "cedar",
+          revision: 5,
+          months: 3,
+          rentArrears: 2400,
+          householdSize: 3,
+          declaration: true,
+          status: "submitted",
+        },
+      });
+      if (!submitted.ok) throw new Error("Expected submission");
+      const firstCode = submitted.draft.confirmationCode;
+      const firstSubmittedAt = submitted.draft.submittedAt;
+      expect(firstCode).toMatch(/^HB-SIM-[A-F0-9]{8}$/);
+      expect(firstSubmittedAt).toBeTruthy();
+
+      // Duplicate submission (both retry of revision 4 and replay of revision 5) keeps one reference
+      currentTime += 60;
+      const dupFromPreSubmit = store.submitApplicantAccountDraft(
+        avery.token,
+        avery.session.sessionId,
+        {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 4,
+          declaration: true,
+        }
+      );
+      expect(dupFromPreSubmit).toMatchObject({
+        ok: true,
+        alreadySubmitted: true,
+        completionPercent: 100,
+        draft: {
+          id: draftId,
+          revision: 5,
+          confirmationCode: firstCode,
+          submittedAt: firstSubmittedAt,
+          status: "submitted",
+        },
+      });
+
+      const dupAtCurrent = store.submitApplicantAccountDraft(avery.token, avery.session.sessionId, {
+        expectedDraftId: draftId,
+        expectedAgency: "cedar",
+        expectedRevision: 5,
+        declaration: true,
+      });
+      expect(dupAtCurrent).toMatchObject({
+        ok: true,
+        alreadySubmitted: true,
+        draft: {
+          id: draftId,
+          revision: 5,
+          confirmationCode: firstCode,
+          submittedAt: firstSubmittedAt,
+        },
+      });
+
+      // Stale older pre-edit submit, save, and reset cannot mutate the submitted receipt
+      expect(
+        store.submitApplicantAccountDraft(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 2,
+          declaration: true,
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+      expect(
+        store.saveApplicantAccountDraft(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 5,
+          months: "1",
+          reason: "lost-income",
+          householdSize: "1",
+          incomeBand: "under-2000",
+          rentArrears: "500",
+          applicantPreset: "avery-morgan",
+          landlordPreset: "cedar-commons",
+        })
+      ).toEqual({ ok: false, reason: "already-submitted" });
+      expect(
+        store.resetApplicantAccountDraft(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 5,
+        })
+      ).toEqual({ ok: false, reason: "already-submitted" });
+
+      // Receipt access: owner allowed; other applicant, landlord, bad ID, and signed-out denied
+      expect(store.getApplicantAccountReceipt(avery.token, draftId)).toMatchObject({
+        ok: true,
+        completionPercent: 100,
+        receipt: { id: draftId, confirmationCode: firstCode, submittedAt: firstSubmittedAt },
+      });
+      expect(store.getApplicantAccountReceipt(jordan.token, draftId)).toEqual({
+        ok: false,
+        reason: "forbidden",
+      });
+      expect(store.getApplicantAccountReceipt(jordan.token)).toMatchObject({
+        ok: true,
+        receipt: null,
+        completionPercent: 0,
+      });
+      expect(store.getApplicantAccountReceipt(taylor.token, draftId)).toEqual({
+        ok: false,
+        reason: "role",
+      });
+      expect(store.getApplicantAccountReceipt(avery.token, "not-a-uuid")).toEqual({
+        ok: false,
+        reason: "forbidden",
+      });
+
+      // Sign out and return via return key -> receipt remains readable
+      const keyRes = store.issueReturnKey(avery.token, avery.session.sessionId);
+      if (!keyRes.ok) throw new Error("Expected return key");
+      expect(store.signOut(avery.token, avery.session.sessionId)).toBe("signed-out");
+      expect(store.getApplicantAccountReceipt(avery.token, draftId)).toEqual({
+        ok: false,
+        reason: "session",
+      });
+
+      const returned = store.consumeReturnKey(keyRes.returnKey);
+      if (!returned.ok) throw new Error("Expected return login");
+      expect(store.getApplicantAccountReceipt(returned.token, draftId)).toMatchObject({
+        ok: true,
+        receipt: {
+          id: draftId,
+          agency: "cedar",
+          confirmationCode: firstCode,
+          submittedAt: firstSubmittedAt,
+          months: 3,
+          rentArrears: 2400,
+          status: "submitted",
+        },
+      });
+
+      // Anonymous drafts remain completely separate
+      const anonToken = anonDrafts.start("harbor");
+      expect(anonDrafts.read(anonToken)).toBeUndefined();
+      expect(store.getApplicantAccountReceipt(anonToken, draftId)).toEqual({
+        ok: false,
+        reason: "session",
+      });
+    } finally {
+      anonDrafts.close();
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("migrates legacy account_application_drafts tables without submission columns cleanly", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-acct-draft-migrate-"));
+    const dbPath = join(dir, "legacy-draft.sqlite");
+    const legacy = new DatabaseSync(dbPath);
+    legacy.exec(`
+      CREATE TABLE sandbox_accounts (
+        id TEXT PRIMARY KEY,
+        preset_id TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        synthetic_email TEXT NOT NULL,
+        synthetic_phone TEXT NOT NULL,
+        role TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        email_verified INTEGER NOT NULL DEFAULT 0,
+        email_verified_at TEXT,
+        phone_verified INTEGER NOT NULL DEFAULT 0,
+        phone_verified_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE account_application_drafts (
+        account_id TEXT PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        agency TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 1,
+        months INTEGER,
+        reason TEXT,
+        household_size INTEGER,
+        income_band TEXT,
+        rent_arrears INTEGER,
+        applicant_preset TEXT,
+        landlord_preset TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+    legacy.close();
+
+    const store = openAccountStore(dbPath);
+    try {
+      const avery = store.enroll("avery-morgan", "google");
+      const started = store.startApplicantAccountDraft(
+        avery.token,
+        avery.session.sessionId,
+        "harbor"
+      );
+      if (!started.ok || !started.draft) throw new Error("Expected started draft");
+      expect(started.draft.status).toBe("draft");
+      expect(started.draft.declaration).toBe(false);
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

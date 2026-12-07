@@ -23,6 +23,8 @@ type SafeAccountPath =
   | "/workspace/applicant/profile"
   | "/workspace/applicant/identity"
   | "/workspace/applicant/draft"
+  | "/workspace/applicant/draft/review"
+  | "/workspace/applicant/draft/receipt"
   | "/workspace/landlord";
 
 function allowlistedNextPath(value: unknown, fallback: SafeAccountPath): SafeAccountPath {
@@ -37,6 +39,8 @@ function allowlistedNextPath(value: unknown, fallback: SafeAccountPath): SafeAcc
     value === "/workspace/applicant/profile" ||
     value === "/workspace/applicant/identity" ||
     value === "/workspace/applicant/draft" ||
+    value === "/workspace/applicant/draft/review" ||
+    value === "/workspace/applicant/draft/receipt" ||
     value === "/workspace/landlord"
   ) {
     return value;
@@ -359,6 +363,9 @@ function handleApplicantDraftOutcome(
     if (outcome.reason === "revision-conflict") {
       redirect(`${draftPath}?notice=conflict`);
     }
+    if (outcome.reason === "already-submitted") {
+      redirect(`${draftPath}/receipt?notice=already-submitted`);
+    }
     if (outcome.reason === "invalid-input") {
       redirect(`${draftPath}?notice=invalid`);
     }
@@ -366,6 +373,8 @@ function handleApplicantDraftOutcome(
   }
 
   revalidatePath(draftPath);
+  revalidatePath(`${draftPath}/review`);
+  revalidatePath(`${draftPath}/receipt`);
   revalidatePath("/workspace/applicant");
   redirect(`${draftPath}?notice=${successNotice}`);
 }
@@ -408,4 +417,46 @@ export async function resetApplicantAccountDraft(formData: FormData) {
     expectedRevision: formData.get("revision"),
   });
   handleApplicantDraftOutcome(jar, outcome, "reset");
+}
+
+export async function submitApplicantAccountDraft(formData: FormData) {
+  const jar = await cookies();
+  const token = jar.get(accountCookie)?.value ?? "";
+  const outcome = accountStore().submitApplicantAccountDraft(token, formData.get("sessionId"), {
+    expectedDraftId: formData.get("draftId"),
+    expectedAgency: formData.get("agency"),
+    expectedRevision: formData.get("revision"),
+    declaration: formData.get("declaration"),
+  });
+
+  const draftPath = "/workspace/applicant/draft";
+  const reviewPath = `${draftPath}/review`;
+  const receiptPath = `${draftPath}/receipt`;
+
+  if (!outcome.ok) {
+    if (outcome.reason === "session") {
+      jar.delete(accountCookie);
+      redirect("/sign-in?reason=signin-required");
+    }
+    if (outcome.reason === "role") {
+      forbidden();
+    }
+    if (outcome.reason === "revision-conflict") {
+      redirect(`${reviewPath}?notice=conflict`);
+    }
+    if (outcome.reason === "incomplete") {
+      redirect(`${reviewPath}?notice=incomplete`);
+    }
+    if (outcome.reason === "invalid-input") {
+      redirect(`${reviewPath}?notice=invalid`);
+    }
+    redirect(`${reviewPath}?notice=stale-session`);
+  }
+
+  revalidatePath(draftPath);
+  revalidatePath(reviewPath);
+  revalidatePath(receiptPath);
+  revalidatePath("/workspace/applicant");
+  const notice = outcome.alreadySubmitted ? "already-submitted" : "submitted";
+  redirect(`${receiptPath}?id=${outcome.draft.id}&notice=${notice}`);
 }
