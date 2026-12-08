@@ -1,3 +1,5 @@
+import type { Agency } from "../drafts/config";
+
 export const accountCookie = "hb_account_session";
 export const accountSessionLifetime = 60 * 60 * 24; // 24 hours
 export const accountReturnKeyLifetime = 60 * 60 * 24 * 7; // 7 days
@@ -316,4 +318,236 @@ export function accountOnboardingPercent(account: Pick<SandboxAccount, "emailVer
   if (account.emailVerified) percent += 10;
   if (account.phoneVerified) percent += 10;
   return percent;
+}
+
+export type SampleDraftDocument = {
+  id: string;
+  agency: Agency;
+  title: string;
+  shortLabel: string;
+  requirement: string;
+  fixtureNote: string;
+};
+
+export type SampleDraftDocumentsCatalog = Record<Agency, readonly SampleDraftDocument[]>;
+
+export type SubmittedSampleDocumentSnapshot = {
+  id: string;
+  title: string;
+  requirement: string;
+  unrecoverable?: boolean;
+};
+
+export const sampleDraftDocumentCatalog = {
+  harbor: [
+    {
+      id: "harbor-sample-lease",
+      agency: "harbor",
+      title: "Sample Lease Agreement — Harbor Commons Apt 4B",
+      shortLabel: "Sample Lease Agreement",
+      requirement: "Sample residential lease or tenancy confirmation",
+      fixtureNote: "Synthetic fixture PDF · 2 sample pages · no real address",
+    },
+    {
+      id: "harbor-sample-income",
+      agency: "harbor",
+      title: "Synthetic 30-Day Income Summary — Household A",
+      shortLabel: "Synthetic Income Summary",
+      requirement: "Synthetic household income summary for the prior 30 days",
+      fixtureNote: "Synthetic fixture statement · no real wages or SSN",
+    },
+    {
+      id: "harbor-sample-ledger",
+      agency: "harbor",
+      title: "Sample Past-Due Rent Ledger — Harbor Oak Properties",
+      shortLabel: "Sample Rent Ledger",
+      requirement: "Past-due rent ledger or landlord balance statement (demo)",
+      fixtureNote: "Synthetic fixture ledger · demo arrears record",
+    },
+  ],
+  cedar: [
+    {
+      id: "cedar-sample-lease",
+      agency: "cedar",
+      title: "Sample Lease Agreement — Cedar Commons Unit 2A",
+      shortLabel: "Sample Cedar Lease",
+      requirement: "Sample lease agreement within Cedar City limits",
+      fixtureNote: "Synthetic fixture PDF · Cedar City demo unit",
+    },
+    {
+      id: "cedar-sample-income",
+      agency: "cedar",
+      title: "Synthetic Income & Benefit Notice — Cedar City",
+      shortLabel: "Synthetic Income Notice",
+      requirement: "Synthetic income verification or benefit notice",
+      fixtureNote: "Synthetic fixture notice · no real personal records",
+    },
+    {
+      id: "cedar-sample-notice",
+      agency: "cedar",
+      title: "Sample Written Past-Due Rent Notice — Cedar Commons",
+      shortLabel: "Sample Past-Due Notice",
+      requirement: "Written past-due rent notice (demo)",
+      fixtureNote: "Synthetic fixture notice · demo balance statement",
+    },
+  ],
+  oakridge: [
+    {
+      id: "oakridge-sample-lease",
+      agency: "oakridge",
+      title: "Sample Signed Lease — Oakridge Metro Unit 7",
+      shortLabel: "Sample Oakridge Lease",
+      requirement: "Sample signed lease or residency confirmation",
+      fixtureNote: "Synthetic fixture PDF · demo residency record",
+    },
+    {
+      id: "oakridge-sample-income",
+      agency: "oakridge",
+      title: "Synthetic Pay Stubs & Income Declaration — Oakridge",
+      shortLabel: "Synthetic Pay Stubs",
+      requirement: "Synthetic pay stubs or household income declaration",
+      fixtureNote: "Synthetic fixture summary · no real employer data",
+    },
+    {
+      id: "oakridge-sample-ledger",
+      agency: "oakridge",
+      title: "Sample Landlord Contact & Arrears Breakdown — Oakridge",
+      shortLabel: "Sample Arrears Breakdown",
+      requirement: "Sample landlord contact and rent arrears breakdown",
+      fixtureNote: "Synthetic fixture statement · demo contact only",
+    },
+  ],
+} as const satisfies SampleDraftDocumentsCatalog;
+
+export type SampleDraftDocumentId =
+  (typeof sampleDraftDocumentCatalog)[Agency][number]["id"];
+
+export function listSampleDraftDocuments(
+  agency: Agency,
+  catalog: SampleDraftDocumentsCatalog = sampleDraftDocumentCatalog
+): readonly SampleDraftDocument[] {
+  return catalog[agency];
+}
+
+export function getSampleDraftDocument(
+  agency: Agency,
+  id: unknown,
+  catalog: SampleDraftDocumentsCatalog = sampleDraftDocumentCatalog
+): SampleDraftDocument | undefined {
+  if (typeof id !== "string") return undefined;
+  return catalog[agency].find((item) => item.id === id);
+}
+
+export function isSampleDraftDocumentForAgency(
+  agency: Agency,
+  id: unknown,
+  catalog: SampleDraftDocumentsCatalog = sampleDraftDocumentCatalog
+): id is SampleDraftDocumentId {
+  return Boolean(getSampleDraftDocument(agency, id, catalog));
+}
+
+export function normalizeSampleDraftDocuments(
+  agency: Agency,
+  ids: unknown,
+  catalog: SampleDraftDocumentsCatalog = sampleDraftDocumentCatalog
+): SampleDraftDocumentId[] {
+  if (!Array.isArray(ids)) return [];
+  const seen = new Set<string>();
+  const ordered: SampleDraftDocumentId[] = [];
+  for (const item of ids) {
+    if (
+      typeof item === "string" &&
+      !seen.has(item) &&
+      isSampleDraftDocumentForAgency(agency, item, catalog)
+    ) {
+      seen.add(item);
+      ordered.push(item);
+    }
+  }
+  return ordered;
+}
+
+export function parseStoredSampleDraftDocuments(
+  agency: Agency,
+  raw: string | null | undefined,
+  catalog: SampleDraftDocumentsCatalog = sampleDraftDocumentCatalog
+): SampleDraftDocumentId[] {
+  if (typeof raw !== "string" || raw.trim() === "") return [];
+  try {
+    return normalizeSampleDraftDocuments(agency, JSON.parse(raw), catalog);
+  } catch {
+    return [];
+  }
+}
+
+export function buildSubmittedDocumentSnapshot(
+  agency: Agency,
+  ids: readonly string[],
+  catalog: SampleDraftDocumentsCatalog = sampleDraftDocumentCatalog
+): SubmittedSampleDocumentSnapshot[] {
+  const seen = new Set<string>();
+  const snapshot: SubmittedSampleDocumentSnapshot[] = [];
+  for (const docId of ids) {
+    if (seen.has(docId)) continue;
+    seen.add(docId);
+    const doc = getSampleDraftDocument(agency, docId, catalog);
+    if (doc) {
+      snapshot.push({
+        id: doc.id,
+        title: doc.title,
+        requirement: doc.requirement,
+      });
+    }
+  }
+  return snapshot;
+}
+
+export function parseSubmittedDocumentSnapshot(
+  raw: string | null | undefined
+): SubmittedSampleDocumentSnapshot[] | null {
+  if (raw === null || raw === undefined) return null;
+  if (raw.trim() === "") return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    const snapshot: SubmittedSampleDocumentSnapshot[] = [];
+    for (const item of parsed) {
+      if (
+        item &&
+        typeof item === "object" &&
+        typeof item.id === "string" &&
+        item.id !== "" &&
+        !seen.has(item.id) &&
+        typeof item.title === "string" &&
+        typeof item.requirement === "string"
+      ) {
+        seen.add(item.id);
+        snapshot.push({
+          id: item.id,
+          title: item.title,
+          requirement: item.requirement,
+          ...(item.unrecoverable === true ? { unrecoverable: true } : {}),
+        });
+      }
+    }
+    return snapshot;
+  } catch {
+    return [];
+  }
+}
+
+export function resolveDisplaySampleDocuments(
+  draft: {
+    agency: Agency;
+    status: "draft" | "submitted";
+    attachedDocuments: readonly string[];
+    submittedDocuments?: readonly SubmittedSampleDocumentSnapshot[] | null;
+  },
+  catalog: SampleDraftDocumentsCatalog = sampleDraftDocumentCatalog
+): SubmittedSampleDocumentSnapshot[] {
+  if (draft.status === "submitted" && Array.isArray(draft.submittedDocuments)) {
+    return [...draft.submittedDocuments];
+  }
+  return buildSubmittedDocumentSnapshot(draft.agency, draft.attachedDocuments, catalog);
 }

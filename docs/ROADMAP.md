@@ -1,6 +1,6 @@
 # Roadmap
 
-Phase 2C and Phase 3A sandbox onboarding are independently verified. The working tree awaits owner-authorized Git checkpoints. Subsequent authentication work remains planned. See [Progress](PROGRESS.md) for validation and [Handover](HANDOVER.md) for the next assignment.
+Local checkpoints cover sandbox accounts, workspaces, applicant profiles, simulated identity verification, and application submission through Phase 5C. Phase 6 starts with protected sandbox landlord requests. See [Progress](PROGRESS.md) for validation and [Handover](HANDOVER.md) for the next assignment.
 
 | Phase | Scope | Status |
 | --- | --- | --- |
@@ -10,7 +10,7 @@ Phase 2C and Phase 3A sandbox onboarding are independently verified. The working
 | 2C | Independent review, visual inspection and targeted correction of findings | Independently verified. Awaiting Git checkpoint |
 | 3 | Authentication and account onboarding | Phases 3A, 3B and 3C independently verified. Subsequent milestones pending |
 | 4 | Profile completion and simulated identity verification | Phases 4A and 4B independently verified. Hosted provider integration remains planned |
-| 5 | Complete rental assistance applications and supporting documents | Phases 5A and 5B independently verified. Supporting documents pending |
+| 5 | Complete rental assistance applications and supporting documents | Phases 5A–5C independently verified and checkpointed |
 | 6 | Landlord portal | Planned |
 | 7 | Customer support operations | Planned |
 | 8 | Agency administration | Planned |

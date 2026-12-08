@@ -349,7 +349,7 @@ export async function saveApplicantIdentityVerification(formData: FormData) {
 function handleApplicantDraftOutcome(
   jar: Awaited<ReturnType<typeof cookies>>,
   outcome: ReturnType<ReturnType<typeof accountStore>["startApplicantAccountDraft"]>,
-  successNotice: "started" | "saved" | "reset"
+  successNotice: "started" | "saved" | "reset" | "doc-attached" | "doc-removed"
 ) {
   const draftPath = "/workspace/applicant/draft";
   if (!outcome.ok) {
@@ -417,6 +417,33 @@ export async function resetApplicantAccountDraft(formData: FormData) {
     expectedRevision: formData.get("revision"),
   });
   handleApplicantDraftOutcome(jar, outcome, "reset");
+}
+
+async function handleApplicantDraftDocumentAction(
+  formData: FormData,
+  mode: "attach" | "remove"
+) {
+  const jar = await cookies();
+  const token = jar.get(accountCookie)?.value ?? "";
+  const payload = {
+    expectedDraftId: formData.get("draftId"),
+    expectedAgency: formData.get("agency"),
+    expectedRevision: formData.get("revision"),
+    documentId: formData.get("documentId"),
+  };
+  const outcome =
+    mode === "attach"
+      ? accountStore().attachApplicantAccountDocument(token, formData.get("sessionId"), payload)
+      : accountStore().removeApplicantAccountDocument(token, formData.get("sessionId"), payload);
+  handleApplicantDraftOutcome(jar, outcome, mode === "attach" ? "doc-attached" : "doc-removed");
+}
+
+export async function attachApplicantAccountDocument(formData: FormData) {
+  await handleApplicantDraftDocumentAction(formData, "attach");
+}
+
+export async function removeApplicantAccountDocument(formData: FormData) {
+  await handleApplicantDraftDocumentAction(formData, "remove");
 }
 
 export async function submitApplicantAccountDraft(formData: FormData) {

@@ -1972,3 +1972,215 @@ test("protected applicant draft review enforces incomplete, stale, and duplicate
   await expect(page.getByText("Sample agency Harbor County")).toBeVisible();
   await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");
 });
+
+test("protected applicant draft checklist attaches and removes sample documents, enforces stale edits and account isolation, and keeps submitted receipts immutable", async ({
+  browser,
+  page,
+}) => {
+  test.setTimeout(180_000);
+
+  // 1. Preserve anonymous draft session separately
+  await page.goto("/applicant/new-application");
+  await page.getByLabel("Sample agency").selectOption("harbor");
+  await page.getByRole("button", { name: "Start a demo draft" }).click();
+  await page.getByLabel("Months of outstanding rent").selectOption("3");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible({ timeout: 15_000 });
+
+  // 2. Enroll Avery (Applicant), issue a return key, and start Cedar City draft
+  await page.goto("/sign-in");
+  await expect(page.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+  await page.getByRole("button", { name: "Google · Demo" }).click();
+  await page.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+
+  await page.getByRole("button", { name: "Generate sandbox return key" }).click();
+  const averyReturnKey =
+    (await page.getByTestId("issued-return-key").textContent())?.trim() ?? "";
+  expect(averyReturnKey).toMatch(/^HBRK-/);
+
+  await page.goto("/workspace/applicant/draft");
+  await page.getByLabel("Supported fictional programme", { exact: true }).selectOption("cedar");
+  await page.getByRole("button", { name: "Start protected sample draft" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft\?notice=started/, {
+    timeout: 15_000,
+  });
+  const averyDraftId = (await page.getByTestId("account-draft-id").textContent())?.trim() ?? "";
+  expect(averyDraftId).toMatch(/^[0-9a-f-]{36}$/i);
+
+  // Shows Cedar City's fictional requirements with no real file upload input
+  await expect(page.locator('input[type="file"]')).toHaveCount(0);
+  await expect(page.getByText("Sample lease agreement within Cedar City limits")).toBeVisible();
+  await expect(page.getByText("Synthetic income verification or benefit notice")).toBeVisible();
+  await expect(page.getByText("Written past-due rent notice (demo)")).toBeVisible();
+  await expect(page.getByTestId("account-draft-doc-count")).toHaveText("0 / 3 attached");
+
+  // 3. Attach and remove sample documents & verify reload persistence
+  await page.getByRole("button", { name: "Attach Sample Cedar Lease" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft\?notice=doc-attached/, {
+    timeout: 15_000,
+  });
+  await expect(page.getByTestId("account-draft-revision")).toHaveText("v2");
+  await expect(page.getByTestId("account-draft-doc-count")).toHaveText("1 / 3 attached");
+  await expect(page.getByTestId("draft-doc-status-cedar-sample-lease")).toHaveText(
+    "Attached (Sample fixture)"
+  );
+
+  await page.getByRole("button", { name: "Attach Sample Past-Due Notice" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft\?notice=doc-attached/, {
+    timeout: 15_000,
+  });
+  await expect(page.getByTestId("account-draft-revision")).toHaveText("v3");
+  await expect(page.getByTestId("account-draft-doc-count")).toHaveText("2 / 3 attached");
+
+  await page.getByRole("button", { name: "Remove Sample Cedar Lease" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft\?notice=doc-removed/, {
+    timeout: 15_000,
+  });
+  await expect(page.getByTestId("account-draft-revision")).toHaveText("v4");
+  await expect(page.getByTestId("account-draft-doc-count")).toHaveText("1 / 3 attached");
+  await expect(page.getByTestId("draft-doc-status-cedar-sample-lease")).toHaveText(
+    "Optional · Not attached"
+  );
+  await expect(page.getByTestId("draft-doc-status-cedar-sample-notice")).toHaveText(
+    "Attached (Sample fixture)"
+  );
+
+  await page.reload();
+  await expect(page.getByTestId("account-draft-revision")).toHaveText("v4");
+  await expect(page.getByTestId("account-draft-doc-count")).toHaveText("1 / 3 attached");
+  await expect(page.getByTestId("draft-doc-status-cedar-sample-notice")).toHaveText(
+    "Attached (Sample fixture)"
+  );
+
+  // 4. Stale-edit rejection on two-tab checklist change
+  const staleChecklistTab = await page.context().newPage();
+  await staleChecklistTab.goto("/workspace/applicant/draft");
+  await expect(staleChecklistTab.getByTestId("account-draft-revision")).toHaveText("v4");
+
+  await page.getByRole("button", { name: "Attach Synthetic Income Notice" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft\?notice=doc-attached/, {
+    timeout: 15_000,
+  });
+  await expect(page.getByTestId("account-draft-revision")).toHaveText("v5");
+  await expect(page.getByTestId("account-draft-doc-count")).toHaveText("2 / 3 attached");
+
+  await staleChecklistTab.getByRole("button", { name: "Attach Sample Cedar Lease" }).click();
+  await expect(staleChecklistTab).toHaveURL(/\/workspace\/applicant\/draft\?notice=conflict/, {
+    timeout: 15_000,
+  });
+  await expect(staleChecklistTab.getByTestId("account-draft-revision")).toHaveText("v5");
+  await expect(staleChecklistTab.getByTestId("account-draft-doc-count")).toHaveText("2 / 3 attached");
+  await expect(
+    staleChecklistTab.getByTestId("draft-doc-status-cedar-sample-lease")
+  ).toHaveText("Optional · Not attached");
+  await staleChecklistTab.close();
+
+  // 5. Account isolation: second applicant (Jordan) attaches a Harbor fixture independently
+  const jordanContext = await browser.newContext();
+  try {
+    const jordanPage = await jordanContext.newPage();
+    await jordanPage.goto("/sign-in");
+    await expect(jordanPage.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+    await jordanPage.getByRole("button", { name: "Continue past demo check" }).click();
+    await jordanPage.getByLabel("Synthetic account preset").selectOption("jordan-lee");
+    await jordanPage.getByRole("button", { name: "Login.gov · Demo" }).click();
+    await jordanPage.getByRole("button", { name: "Start fresh sample account" }).click();
+    await expect(jordanPage).toHaveURL(/\/account/, { timeout: 15_000 });
+
+    await jordanPage.goto("/workspace/applicant/draft");
+    await jordanPage.getByLabel("Supported fictional programme", { exact: true }).selectOption("harbor");
+    await jordanPage.getByRole("button", { name: "Start protected sample draft" }).click();
+    await expect(
+      jordanPage.getByText("Sample residential lease or tenancy confirmation")
+    ).toBeVisible();
+    await jordanPage.getByRole("button", { name: "Attach Sample Lease Agreement" }).click();
+    await expect(jordanPage.getByTestId("account-draft-doc-count")).toHaveText("1 / 3 attached");
+    await expect(jordanPage.getByTestId("draft-doc-status-harbor-sample-lease")).toHaveText(
+      "Attached (Sample fixture)"
+    );
+  } finally {
+    await jordanContext.close();
+  }
+
+  // Avery's Cedar City checklist stays isolated at 2 / 3 attached (v5)
+  await page.reload();
+  await expect(page.getByTestId("account-draft-revision")).toHaveText("v5");
+  await expect(page.getByTestId("account-draft-doc-count")).toHaveText("2 / 3 attached");
+
+  // 6. Save fields (v6), inspect documents on review, capture stale pre-submit checklist tab, and submit
+  await page.getByLabel("Months of outstanding rent").selectOption("3");
+  await page.getByLabel("Reason for requesting help").selectOption("lost-income");
+  await page.getByLabel("Sample household size").selectOption("2");
+  await page.getByLabel("Synthetic monthly household income").selectOption("under-2000");
+  await page.getByLabel("Sample past-due rent balance (USD, 0–25,000)").fill("2400");
+  await page.getByLabel("Synthetic applicant profile preset").selectOption("avery-morgan");
+  await page.getByLabel("Synthetic landlord / property preset").selectOption("cedar-commons");
+  await page.getByRole("button", { name: "Save protected draft" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft\?notice=saved/, { timeout: 15_000 });
+  await expect(page.getByTestId("account-draft-revision")).toHaveText("v6");
+  await expect(page.getByTestId("account-draft-doc-count")).toHaveText("2 / 3 attached");
+
+  const stalePostSubmitDocTab = await page.context().newPage();
+  await stalePostSubmitDocTab.goto("/workspace/applicant/draft");
+  await expect(stalePostSubmitDocTab.getByTestId("account-draft-revision")).toHaveText("v6");
+
+  await page.getByRole("link", { name: "Review & simulated submit" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft\/review/, { timeout: 15_000 });
+  await expect(page.getByTestId("summary-draft-document-cedar-sample-income")).toBeVisible();
+  await expect(page.getByTestId("summary-draft-document-cedar-sample-notice")).toBeVisible();
+  await expect(page.getByTestId("summary-draft-document-cedar-sample-lease")).toHaveCount(0);
+
+  await page
+    .getByLabel(
+      "I understand this is a synthetic prototype draft and not a real assistance application."
+    )
+    .check();
+  await page.getByRole("button", { name: "Submit sample application (Demo)" }).click();
+  await expect(page).toHaveURL(
+    new RegExp(`/workspace/applicant/draft/receipt\\?id=${averyDraftId}&notice=submitted`),
+    { timeout: 15_000 }
+  );
+  const confirmationCode =
+    (await page.getByTestId("account-receipt-code").textContent())?.trim() ?? "";
+  expect(confirmationCode).toMatch(/^HB-SIM-[A-F0-9]{8}$/);
+  await expect(page.getByTestId("summary-draft-document-cedar-sample-income")).toBeVisible();
+  await expect(page.getByTestId("summary-draft-document-cedar-sample-notice")).toBeVisible();
+  await expect(page.getByTestId("summary-draft-document-cedar-sample-lease")).toHaveCount(0);
+
+  // Stale tab attempting to attach a document after submission is rejected & receipt document list stays unchanged
+  await stalePostSubmitDocTab.getByRole("button", { name: "Attach Sample Cedar Lease" }).click();
+  await expect(stalePostSubmitDocTab).toHaveURL(/\/workspace\/applicant\/draft\?notice=conflict/, {
+    timeout: 15_000,
+  });
+  await expect(
+    stalePostSubmitDocTab.getByTestId("summary-draft-document-cedar-sample-income")
+  ).toBeVisible();
+  await expect(
+    stalePostSubmitDocTab.getByTestId("summary-draft-document-cedar-sample-notice")
+  ).toBeVisible();
+  await expect(
+    stalePostSubmitDocTab.getByTestId("summary-draft-document-cedar-sample-lease")
+  ).toHaveCount(0);
+  await stalePostSubmitDocTab.close();
+
+  // Sign out and return with return key -> receipt still displays exact same 2 attached fixtures
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/sign-in\?reason=signed-out/, { timeout: 15_000 });
+  await page.getByLabel("Sandbox return key").fill(averyReturnKey);
+  await page.getByRole("button", { name: "Return with sandbox key" }).click();
+  await expect(page).toHaveURL(/\/account\?notice=returned/, { timeout: 15_000 });
+
+  await page.goto(`/workspace/applicant/draft/receipt?id=${averyDraftId}`);
+  await expect(page.getByTestId("account-receipt-code")).toHaveText(confirmationCode);
+  await expect(page.getByTestId("summary-draft-document-cedar-sample-income")).toBeVisible();
+  await expect(page.getByTestId("summary-draft-document-cedar-sample-notice")).toBeVisible();
+  await expect(page.getByTestId("summary-draft-document-cedar-sample-lease")).toHaveCount(0);
+
+  // 7. Anonymous draft at /applicant/new-application stays intact
+  await page.goto("/applicant/new-application");
+  await expect(page.getByText("Sample agency Harbor County")).toBeVisible();
+  await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");
+});

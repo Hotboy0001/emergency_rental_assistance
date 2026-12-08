@@ -11,6 +11,9 @@ import {
   isAuthProvider,
   isReturnKeyFormat,
   normalizeReturnKey,
+  resolveDisplaySampleDocuments,
+  sampleDraftDocumentCatalog,
+  type SampleDraftDocumentsCatalog,
 } from "../../src/features/accounts/config";
 import { openAccountStore } from "../../src/features/accounts/store";
 import { openDraftStore } from "../../src/features/drafts/store";
@@ -1701,6 +1704,780 @@ describe("sandbox account onboarding, verification, and sessions", () => {
       if (!started.ok || !started.draft) throw new Error("Expected started draft");
       expect(started.draft.status).toBe("draft");
       expect(started.draft.declaration).toBe(false);
+      expect(started.draft.attachedDocuments).toEqual([]);
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("attaches and removes built-in sample supporting documents with agency, session, revision, account isolation, and receipt immutability", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-acct-docs-"));
+    let currentTime = 1_700_000_000;
+    const store = openAccountStore(join(dir, "accounts.sqlite"), {
+      nowSeconds: () => currentTime,
+    });
+    const anonDrafts = openDraftStore(join(dir, "anon-drafts.sqlite"));
+
+    try {
+      const avery = store.enroll("avery-morgan", "google");
+      const jordan = store.enroll("jordan-lee", "login-gov");
+      const taylor = store.enroll("taylor-chen", "email-password");
+
+      const started = store.startApplicantAccountDraft(
+        avery.token,
+        avery.session.sessionId,
+        "cedar"
+      );
+      if (!started.ok || !started.draft) throw new Error("Expected started draft");
+      expect(started.draft.attachedDocuments).toEqual([]);
+      const cedarDraftId = started.draft.id;
+
+      // Landlord, mismatched sessionId, wrong agency scope, cross-agency fixture ID, and wrong applicant are denied
+      expect(
+        store.attachApplicantAccountDocument(taylor.token, taylor.session.sessionId, {
+          expectedDraftId: cedarDraftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+          documentId: "cedar-sample-lease",
+        })
+      ).toEqual({ ok: false, reason: "role" });
+      expect(
+        store.attachApplicantAccountDocument(avery.token, jordan.session.sessionId, {
+          expectedDraftId: cedarDraftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+          documentId: "cedar-sample-lease",
+        })
+      ).toEqual({ ok: false, reason: "conflict" });
+      expect(
+        store.attachApplicantAccountDocument(avery.token, avery.session.sessionId, {
+          expectedDraftId: cedarDraftId,
+          expectedAgency: "harbor",
+          expectedRevision: 1,
+          documentId: "cedar-sample-lease",
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+      expect(
+        store.attachApplicantAccountDocument(avery.token, avery.session.sessionId, {
+          expectedDraftId: cedarDraftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+          documentId: "harbor-sample-lease", // belongs to Harbor, not Cedar
+        })
+      ).toEqual({ ok: false, reason: "invalid-input" });
+      expect(
+        store.attachApplicantAccountDocument(avery.token, avery.session.sessionId, {
+          expectedDraftId: cedarDraftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+          documentId: "real-upload.pdf",
+        })
+      ).toEqual({ ok: false, reason: "invalid-input" });
+      expect(
+        store.attachApplicantAccountDocument(jordan.token, jordan.session.sessionId, {
+          expectedDraftId: cedarDraftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+          documentId: "cedar-sample-lease",
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+
+      // Attach two Cedar sample documents -> bumps revision v1 -> v2 -> v3
+      currentTime += 10;
+      const attached1 = store.attachApplicantAccountDocument(avery.token, avery.session.sessionId, {
+        expectedDraftId: cedarDraftId,
+        expectedAgency: "cedar",
+        expectedRevision: 1,
+        documentId: "cedar-sample-lease",
+      });
+      expect(attached1).toMatchObject({
+        ok: true,
+        completionPercent: 15,
+        draft: { revision: 2, attachedDocuments: ["cedar-sample-lease"] },
+      });
+
+      currentTime += 10;
+      const attached2 = store.attachApplicantAccountDocument(avery.token, avery.session.sessionId, {
+        expectedDraftId: cedarDraftId,
+        expectedAgency: "cedar",
+        expectedRevision: 2,
+        documentId: "cedar-sample-notice",
+      });
+      expect(attached2).toMatchObject({
+        ok: true,
+        draft: { revision: 3, attachedDocuments: ["cedar-sample-lease", "cedar-sample-notice"] },
+      });
+
+      // Stale attach, stale remove, and stale field save at old revision are rejected & preserve v3 list
+      expect(
+        store.attachApplicantAccountDocument(avery.token, avery.session.sessionId, {
+          expectedDraftId: cedarDraftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+          documentId: "cedar-sample-income",
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+      expect(
+        store.removeApplicantAccountDocument(avery.token, avery.session.sessionId, {
+          expectedDraftId: cedarDraftId,
+          expectedAgency: "cedar",
+          expectedRevision: 2,
+          documentId: "cedar-sample-lease",
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+      expect(store.getApplicantAccountDraft(avery.token)).toMatchObject({
+        ok: true,
+        draft: { revision: 3, attachedDocuments: ["cedar-sample-lease", "cedar-sample-notice"] },
+      });
+
+      // Remove one sample document at v3 -> v4
+      currentTime += 10;
+      const removed = store.removeApplicantAccountDocument(avery.token, avery.session.sessionId, {
+        expectedDraftId: cedarDraftId,
+        expectedAgency: "cedar",
+        expectedRevision: 3,
+        documentId: "cedar-sample-lease",
+      });
+      expect(removed).toMatchObject({
+        ok: true,
+        draft: { revision: 4, attachedDocuments: ["cedar-sample-notice"] },
+      });
+
+      // Second applicant (Jordan) attaches a Harbor fixture independently without affecting Avery
+      const jordanStart = store.startApplicantAccountDraft(
+        jordan.token,
+        jordan.session.sessionId,
+        "harbor"
+      );
+      if (!jordanStart.ok || !jordanStart.draft) throw new Error("Expected Jordan draft");
+      expect(
+        store.attachApplicantAccountDocument(jordan.token, jordan.session.sessionId, {
+          expectedDraftId: jordanStart.draft.id,
+          expectedAgency: "harbor",
+          expectedRevision: 1,
+          documentId: "harbor-sample-income",
+        })
+      ).toMatchObject({
+        ok: true,
+        draft: { revision: 2, agency: "harbor", attachedDocuments: ["harbor-sample-income"] },
+      });
+      expect(store.getApplicantAccountDraft(avery.token)).toMatchObject({
+        ok: true,
+        draft: { revision: 4, agency: "cedar", attachedDocuments: ["cedar-sample-notice"] },
+      });
+
+      // Save all 7 required fields at v4 -> v5 (preserving attached sample document) & submit -> v6
+      const saved = store.saveApplicantAccountDraft(avery.token, avery.session.sessionId, {
+        expectedDraftId: cedarDraftId,
+        expectedAgency: "cedar",
+        expectedRevision: 4,
+        months: "3",
+        reason: "lost-income",
+        householdSize: "2",
+        incomeBand: "under-2000",
+        rentArrears: "2400",
+        applicantPreset: "avery-morgan",
+        landlordPreset: "cedar-commons",
+      });
+      expect(saved).toMatchObject({
+        ok: true,
+        completionPercent: 85,
+        draft: { revision: 5, attachedDocuments: ["cedar-sample-notice"] },
+      });
+
+      const submitted = store.submitApplicantAccountDraft(avery.token, avery.session.sessionId, {
+        expectedDraftId: cedarDraftId,
+        expectedAgency: "cedar",
+        expectedRevision: 5,
+        declaration: true,
+      });
+      expect(submitted).toMatchObject({
+        ok: true,
+        alreadySubmitted: false,
+        completionPercent: 100,
+        draft: {
+          revision: 6,
+          status: "submitted",
+          attachedDocuments: ["cedar-sample-notice"],
+        },
+      });
+      if (!submitted.ok) throw new Error("Expected submitted draft");
+
+      // Receipt document list stays immutable after submission
+      expect(
+        store.attachApplicantAccountDocument(avery.token, avery.session.sessionId, {
+          expectedDraftId: cedarDraftId,
+          expectedAgency: "cedar",
+          expectedRevision: 5,
+          documentId: "cedar-sample-lease",
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+      expect(
+        store.attachApplicantAccountDocument(avery.token, avery.session.sessionId, {
+          expectedDraftId: cedarDraftId,
+          expectedAgency: "cedar",
+          expectedRevision: 6,
+          documentId: "cedar-sample-lease",
+        })
+      ).toEqual({ ok: false, reason: "already-submitted" });
+      expect(
+        store.removeApplicantAccountDocument(avery.token, avery.session.sessionId, {
+          expectedDraftId: cedarDraftId,
+          expectedAgency: "cedar",
+          expectedRevision: 6,
+          documentId: "cedar-sample-notice",
+        })
+      ).toEqual({ ok: false, reason: "already-submitted" });
+
+      expect(store.getApplicantAccountReceipt(avery.token, cedarDraftId)).toMatchObject({
+        ok: true,
+        receipt: {
+          revision: 6,
+          confirmationCode: submitted.draft.confirmationCode,
+          attachedDocuments: ["cedar-sample-notice"],
+        },
+      });
+
+      // Optional checklist allows Jordan to submit with zero documents attached
+      expect(
+        store.removeApplicantAccountDocument(jordan.token, jordan.session.sessionId, {
+          expectedDraftId: jordanStart.draft.id,
+          expectedAgency: "harbor",
+          expectedRevision: 2,
+          documentId: "harbor-sample-income",
+        })
+      ).toMatchObject({ ok: true, draft: { revision: 3, attachedDocuments: [] } });
+      expect(
+        store.saveApplicantAccountDraft(jordan.token, jordan.session.sessionId, {
+          expectedDraftId: jordanStart.draft.id,
+          expectedAgency: "harbor",
+          expectedRevision: 3,
+          months: "2",
+          reason: "unexpected-expense",
+          householdSize: "1",
+          incomeBand: "2000-3500",
+          rentArrears: "1200",
+          applicantPreset: "jordan-lee",
+          landlordPreset: "harbor-oak",
+        })
+      ).toMatchObject({ ok: true, draft: { revision: 4, attachedDocuments: [] } });
+      expect(
+        store.submitApplicantAccountDraft(jordan.token, jordan.session.sessionId, {
+          expectedDraftId: jordanStart.draft.id,
+          expectedAgency: "harbor",
+          expectedRevision: 4,
+          declaration: true,
+        })
+      ).toMatchObject({
+        ok: true,
+        draft: { revision: 5, status: "submitted", attachedDocuments: [] },
+      });
+
+      // Anonymous draft sessions stay unaffected
+      const anonToken = anonDrafts.start("harbor");
+      expect(anonDrafts.read(anonToken)).toBeUndefined();
+    } finally {
+      anonDrafts.close();
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("migrates pre-Phase 5C account_application_drafts rows without sample_documents cleanly", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-acct-docs-migrate-"));
+    const dbPath = join(dir, "pre-5c.sqlite");
+    const legacy = new DatabaseSync(dbPath);
+    legacy.exec(`
+      CREATE TABLE sandbox_accounts (
+        id TEXT PRIMARY KEY,
+        preset_id TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        synthetic_email TEXT NOT NULL,
+        synthetic_phone TEXT NOT NULL,
+        role TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        email_verified INTEGER NOT NULL DEFAULT 0,
+        email_verified_at TEXT,
+        phone_verified INTEGER NOT NULL DEFAULT 0,
+        phone_verified_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE account_sessions (
+        token_hash TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL UNIQUE,
+        account_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        revoked_at TEXT
+      );
+      CREATE TABLE account_application_drafts (
+        account_id TEXT PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        agency TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 1,
+        months INTEGER,
+        reason TEXT,
+        household_size INTEGER,
+        income_band TEXT,
+        rent_arrears INTEGER,
+        applicant_preset TEXT,
+        landlord_preset TEXT,
+        declaration INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'draft',
+        confirmation_code TEXT,
+        submitted_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+    const draftUuid = "11111111-1111-4111-8111-111111111111";
+    legacy
+      .prepare(
+        `INSERT INTO sandbox_accounts (
+          id, preset_id, display_name, synthetic_email, synthetic_phone, role, provider, created_at
+        ) VALUES (?, 'avery-morgan', 'Avery J. Morgan', 'avery@example.test', '202-555-0100', 'applicant', 'google', '2026-12-06T00:00:00.000Z')`
+      )
+      .run("acct-legacy-1");
+    legacy
+      .prepare(
+        `INSERT INTO account_application_drafts (
+          account_id, id, agency, revision, months, reason, household_size, income_band,
+          rent_arrears, applicant_preset, landlord_preset, declaration, status, confirmation_code,
+          submitted_at, created_at, updated_at
+        ) VALUES (
+          'acct-legacy-1', ?, 'cedar', 5, 3, 'lost-income', 2, 'under-2000',
+          2400, 'avery-morgan', 'cedar-commons', 1, 'submitted', 'HB-SIM-LEGACY01',
+          '2026-12-06T01:00:00.000Z', '2026-12-06T00:00:00.000Z', '2026-12-06T01:00:00.000Z'
+        )`
+      )
+      .run(draftUuid);
+    legacy.close();
+
+    const store = openAccountStore(dbPath);
+    try {
+      expect(store.getDocumentMigrationReport()).toEqual({
+        migratedEmptyCount: 1,
+        migratedWithSnapshotCount: 0,
+        recoveredIdsCount: 0,
+        unrecoverableEntries: [],
+      });
+      const sess = store.startSessionForAccount("acct-legacy-1");
+      if (!sess) throw new Error("Expected legacy session");
+      expect(store.getApplicantAccountReceipt(sess.token, draftUuid)).toMatchObject({
+        ok: true,
+        receipt: {
+          id: draftUuid,
+          confirmationCode: "HB-SIM-LEGACY01",
+          attachedDocuments: [],
+          submittedDocuments: [],
+          status: "submitted",
+        },
+      });
+      expect(
+        store.attachApplicantAccountDocument(sess.token, sess.sessionId, {
+          expectedDraftId: draftUuid,
+          expectedAgency: "cedar",
+          expectedRevision: 5,
+          documentId: "cedar-sample-lease",
+        })
+      ).toEqual({ ok: false, reason: "already-submitted" });
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("captures an ordered snapshot at submission so receipt titles, requirements, and order survive fixture catalogue changes while editable drafts reflect the new catalogue", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-acct-snapshot-"));
+    const dbPath = join(dir, "snapshot.sqlite");
+    let activeCatalog: SampleDraftDocumentsCatalog = {
+      harbor: sampleDraftDocumentCatalog.harbor.map((d) => ({ ...d })),
+      cedar: sampleDraftDocumentCatalog.cedar.map((d) => ({ ...d })),
+      oakridge: sampleDraftDocumentCatalog.oakridge.map((d) => ({ ...d })),
+    };
+
+    const store = openAccountStore(dbPath, {
+      sampleDocumentsCatalog: () => activeCatalog,
+    });
+    try {
+      const avery = store.enroll("avery-morgan", "google");
+      const jordan = store.enroll("jordan-lee", "login-gov");
+
+      const started = store.startApplicantAccountDraft(
+        avery.token,
+        avery.session.sessionId,
+        "cedar"
+      );
+      if (!started.ok || !started.draft) throw new Error("Expected started draft");
+
+      // Attach in non-default order: Past-Due Notice FIRST, then Cedar Lease SECOND
+      const step1 = store.attachApplicantAccountDocument(avery.token, avery.session.sessionId, {
+        expectedDraftId: started.draft.id,
+        expectedAgency: "cedar",
+        expectedRevision: 1,
+        documentId: "cedar-sample-notice",
+      });
+      expect(step1).toMatchObject({
+        ok: true,
+        draft: { revision: 2, attachedDocuments: ["cedar-sample-notice"] },
+      });
+
+      const step2 = store.attachApplicantAccountDocument(avery.token, avery.session.sessionId, {
+        expectedDraftId: started.draft.id,
+        expectedAgency: "cedar",
+        expectedRevision: 2,
+        documentId: "cedar-sample-lease",
+      });
+      expect(step2).toMatchObject({
+        ok: true,
+        draft: {
+          revision: 3,
+          attachedDocuments: ["cedar-sample-notice", "cedar-sample-lease"],
+          submittedDocuments: null,
+        },
+      });
+
+      // Verify editable draft uses current catalogue before submit
+      if (!step2.ok || !step2.draft) throw new Error("Expected updated draft");
+      expect(resolveDisplaySampleDocuments(step2.draft, activeCatalog)).toEqual([
+        {
+          id: "cedar-sample-notice",
+          title: "Sample Written Past-Due Rent Notice — Cedar Commons",
+          requirement: "Written past-due rent notice (demo)",
+        },
+        {
+          id: "cedar-sample-lease",
+          title: "Sample Lease Agreement — Cedar Commons Unit 2A",
+          requirement: "Sample lease agreement within Cedar City limits",
+        },
+      ]);
+
+      // Fill fields & submit cleanly inside SQLite transaction
+      const saved = store.saveApplicantAccountDraft(avery.token, avery.session.sessionId, {
+        expectedDraftId: started.draft.id,
+        expectedAgency: "cedar",
+        expectedRevision: 3,
+        months: "3",
+        reason: "lost-income",
+        householdSize: "2",
+        incomeBand: "under-2000",
+        rentArrears: "2400",
+        applicantPreset: "avery-morgan",
+        landlordPreset: "cedar-commons",
+      });
+      expect(saved).toMatchObject({ ok: true, draft: { revision: 4 } });
+
+      const submitted = store.submitApplicantAccountDraft(avery.token, avery.session.sessionId, {
+        expectedDraftId: started.draft.id,
+        expectedAgency: "cedar",
+        expectedRevision: 4,
+        declaration: true,
+      });
+      expect(submitted).toMatchObject({
+        ok: true,
+        draft: {
+          revision: 5,
+          status: "submitted",
+          submittedDocuments: [
+            {
+              id: "cedar-sample-notice",
+              title: "Sample Written Past-Due Rent Notice — Cedar Commons",
+              requirement: "Written past-due rent notice (demo)",
+            },
+            {
+              id: "cedar-sample-lease",
+              title: "Sample Lease Agreement — Cedar Commons Unit 2A",
+              requirement: "Sample lease agreement within Cedar City limits",
+            },
+          ],
+        },
+      });
+
+      // Change the fixture catalogue: reorder, rename titles & requirements, and remove cedar-sample-notice
+      activeCatalog = {
+        ...activeCatalog,
+        cedar: [
+          {
+            id: "cedar-sample-income",
+            agency: "cedar",
+            title: "Updated Benefit Letter v2",
+            shortLabel: "Updated Benefit",
+            requirement: "Updated benefit requirement v2",
+            fixtureNote: "Synthetic v2",
+          },
+          {
+            id: "cedar-sample-lease",
+            agency: "cedar",
+            title: "Updated Lease Agreement v2 — Cedar City",
+            shortLabel: "Updated Cedar Lease",
+            requirement: "Updated Cedar lease requirement v2",
+            fixtureNote: "Synthetic v2",
+          },
+        ],
+      };
+
+      // Submitted receipt & summary STILL show exact original titles, requirements, and [notice, lease] order
+      const receiptRes = store.getApplicantAccountReceipt(avery.token, started.draft.id);
+      expect(receiptRes).toMatchObject({
+        ok: true,
+        receipt: {
+          submittedDocuments: [
+            {
+              id: "cedar-sample-notice",
+              title: "Sample Written Past-Due Rent Notice — Cedar Commons",
+              requirement: "Written past-due rent notice (demo)",
+            },
+            {
+              id: "cedar-sample-lease",
+              title: "Sample Lease Agreement — Cedar Commons Unit 2A",
+              requirement: "Sample lease agreement within Cedar City limits",
+            },
+          ],
+        },
+      });
+      if (!receiptRes.ok || !receiptRes.receipt) throw new Error("Expected receipt");
+      expect(resolveDisplaySampleDocuments(receiptRes.receipt, activeCatalog)).toEqual([
+        {
+          id: "cedar-sample-notice",
+          title: "Sample Written Past-Due Rent Notice — Cedar Commons",
+          requirement: "Written past-due rent notice (demo)",
+        },
+        {
+          id: "cedar-sample-lease",
+          title: "Sample Lease Agreement — Cedar Commons Unit 2A",
+          requirement: "Sample lease agreement within Cedar City limits",
+        },
+      ]);
+
+      // Meanwhile an editable draft uses the new catalogue titles, requirements, and order
+      const jordanStart = store.startApplicantAccountDraft(
+        jordan.token,
+        jordan.session.sessionId,
+        "cedar"
+      );
+      if (!jordanStart.ok || !jordanStart.draft) throw new Error("Expected Jordan draft");
+      const jordanAttach = store.attachApplicantAccountDocument(
+        jordan.token,
+        jordan.session.sessionId,
+        {
+          expectedDraftId: jordanStart.draft.id,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+          documentId: "cedar-sample-lease",
+        }
+      );
+      expect(jordanAttach).toMatchObject({
+        ok: true,
+        draft: {
+          status: "draft",
+          attachedDocuments: ["cedar-sample-lease"],
+          submittedDocuments: null,
+        },
+      });
+      if (!jordanAttach.ok || !jordanAttach.draft) throw new Error("Expected Jordan updated draft");
+      expect(resolveDisplaySampleDocuments(jordanAttach.draft, activeCatalog)).toEqual([
+        {
+          id: "cedar-sample-lease",
+          title: "Updated Lease Agreement v2 — Cedar City",
+          requirement: "Updated Cedar lease requirement v2",
+        },
+      ]);
+      store.close();
+
+      // Reopen DB from disk under the updated catalogue -> snapshot remains unchanged in SQLite
+      const reopened = openAccountStore(dbPath, {
+        sampleDocumentsCatalog: () => activeCatalog,
+      });
+      try {
+        expect(reopened.getApplicantAccountReceipt(avery.token, started.draft.id)).toMatchObject({
+          ok: true,
+          receipt: {
+            submittedDocuments: [
+              {
+                id: "cedar-sample-notice",
+                title: "Sample Written Past-Due Rent Notice — Cedar Commons",
+                requirement: "Written past-due rent notice (demo)",
+              },
+              {
+                id: "cedar-sample-lease",
+                title: "Sample Lease Agreement — Cedar Commons Unit 2A",
+                requirement: "Sample lease agreement within Cedar City limits",
+              },
+            ],
+          },
+        });
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("migrates Phase 5C submissions created without a snapshot, recovering available catalogue details and reporting unrecoverable entries", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-acct-migrate-5c-"));
+    const dbPath = join(dir, "pre-snapshot-5c.sqlite");
+    const preSnapshot = new DatabaseSync(dbPath);
+    preSnapshot.exec(`
+      CREATE TABLE sandbox_accounts (
+        id TEXT PRIMARY KEY,
+        preset_id TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        synthetic_email TEXT NOT NULL,
+        synthetic_phone TEXT NOT NULL,
+        role TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        email_verified INTEGER NOT NULL DEFAULT 0,
+        email_verified_at TEXT,
+        phone_verified INTEGER NOT NULL DEFAULT 0,
+        phone_verified_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE account_sessions (
+        token_hash TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL UNIQUE,
+        account_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        revoked_at TEXT
+      );
+      CREATE TABLE account_application_drafts (
+        account_id TEXT PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        agency TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 1,
+        months INTEGER,
+        reason TEXT,
+        household_size INTEGER,
+        income_band TEXT,
+        rent_arrears INTEGER,
+        applicant_preset TEXT,
+        landlord_preset TEXT,
+        declaration INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'draft',
+        confirmation_code TEXT,
+        submitted_at TEXT,
+        sample_documents TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+
+    const insertAccount = preSnapshot.prepare(
+      `INSERT INTO sandbox_accounts (
+        id, preset_id, display_name, synthetic_email, synthetic_phone, role, provider, created_at
+      ) VALUES (?, ?, ?, ?, '202-555-0100', 'applicant', 'google', '2026-12-06T00:00:00.000Z')`
+    );
+    insertAccount.run("acct-pre5c", "avery-morgan", "Pre5C User", "pre5c@example.test");
+    insertAccount.run("acct-phase5c-sub", "jordan-lee", "Phase5C User", "p5c@example.test");
+    insertAccount.run("acct-phase5c-draft", "avery-morgan", "Phase5C Draft", "draft@example.test");
+
+    const insertDraft = preSnapshot.prepare(
+      `INSERT INTO account_application_drafts (
+        account_id, id, agency, revision, months, reason, household_size, income_band,
+        rent_arrears, applicant_preset, landlord_preset, declaration, status, confirmation_code,
+        submitted_at, sample_documents, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, 3, 'lost-income', 2, 'under-2000', 2400, 'avery-morgan', 'cedar-commons', ?, ?, ?, ?, ?, '2026-12-06T00:00:00.000Z', '2026-12-07T00:00:00.000Z')`
+    );
+    const idPre5c = "22222222-2222-4222-8222-222222222222";
+    const idSub5c = "33333333-3333-4333-8333-333333333333";
+    const idDraft5c = "44444444-4444-4444-8444-444444444444";
+
+    // Pre-5C submitted receipt with empty sample_documents
+    insertDraft.run(
+      "acct-pre5c",
+      idPre5c,
+      "cedar",
+      5,
+      1,
+      "submitted",
+      "HB-SIM-PRE5C001",
+      "2026-12-06T01:00:00.000Z",
+      "[]"
+    );
+    // Pre-snapshot Phase 5C submission with one valid ID + one missing/removed ID
+    insertDraft.run(
+      "acct-phase5c-sub",
+      idSub5c,
+      "cedar",
+      6,
+      1,
+      "submitted",
+      "HB-SIM-P5CNOSNP",
+      "2026-12-07T01:00:00.000Z",
+      JSON.stringify(["cedar-sample-notice", "removed-historical-fixture"])
+    );
+    // Active unsubmitted draft remains editable against current catalogue
+    insertDraft.run(
+      "acct-phase5c-draft",
+      idDraft5c,
+      "harbor",
+      2,
+      0,
+      "draft",
+      null,
+      null,
+      JSON.stringify(["harbor-sample-lease"])
+    );
+    preSnapshot.close();
+
+    const store = openAccountStore(dbPath);
+    try {
+      expect(store.getDocumentMigrationReport()).toEqual({
+        migratedEmptyCount: 1,
+        migratedWithSnapshotCount: 1,
+        recoveredIdsCount: 1,
+        unrecoverableEntries: [
+          {
+            accountId: "acct-phase5c-sub",
+            draftId: idSub5c,
+            agency: "cedar",
+            documentId: "removed-historical-fixture",
+            reason:
+              "Fixture ID is absent from the current catalogue; original display title and requirement label could not be recovered.",
+          },
+        ],
+      });
+
+      const sessPre = store.startSessionForAccount("acct-pre5c")!;
+      expect(store.getApplicantAccountReceipt(sessPre.token, idPre5c)).toMatchObject({
+        ok: true,
+        receipt: { id: idPre5c, submittedDocuments: [], attachedDocuments: [] },
+      });
+
+      const sessSub = store.startSessionForAccount("acct-phase5c-sub")!;
+      expect(store.getApplicantAccountReceipt(sessSub.token, idSub5c)).toMatchObject({
+        ok: true,
+        receipt: {
+          id: idSub5c,
+          submittedDocuments: [
+            {
+              id: "cedar-sample-notice",
+              title: "Sample Written Past-Due Rent Notice — Cedar Commons",
+              requirement: "Written past-due rent notice (demo)",
+            },
+            {
+              id: "removed-historical-fixture",
+              title: "Unavailable sample fixture (removed-historical-fixture)",
+              requirement:
+                "Original requirement unavailable after fixture catalogue change prior to snapshot migration",
+              unrecoverable: true,
+            },
+          ],
+        },
+      });
+
+      const sessDraft = store.startSessionForAccount("acct-phase5c-draft")!;
+      expect(store.getApplicantAccountDraft(sessDraft.token)).toMatchObject({
+        ok: true,
+        draft: {
+          id: idDraft5c,
+          status: "draft",
+          attachedDocuments: ["harbor-sample-lease"],
+          submittedDocuments: null,
+        },
+      });
     } finally {
       store.close();
       rmSync(dir, { recursive: true, force: true });

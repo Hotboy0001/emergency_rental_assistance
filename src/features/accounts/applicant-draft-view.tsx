@@ -12,6 +12,8 @@ import {
 import { draftMessages } from "@/features/drafts/messages";
 import { fictionalPrograms, getProgramById } from "@/lib/programs";
 import {
+  attachApplicantAccountDocument,
+  removeApplicantAccountDocument,
   resetApplicantAccountDraft,
   saveApplicantAccountDraft,
   startApplicantAccountDraft,
@@ -21,19 +23,22 @@ import {
   AccountReceiptCard,
   RelatedProtectedDraftLinks,
 } from "./applicant-draft-summary";
-import { accountCookie, accountPresets } from "./config";
+import { accountCookie, accountPresets, listSampleDraftDocuments } from "./config";
 import { requireSandboxRole } from "./session";
 import { accountStore } from "./store";
 
 const noticeMessages: Record<string, string> = {
   started: "Protected synthetic draft started for your signed-in applicant account.",
   saved: "Protected synthetic draft saved to SQLite on the server.",
+  "doc-attached":
+    "Built-in sample document attached to your protected draft. No real file upload occurred.",
+  "doc-removed": "Built-in sample document removed from your protected draft.",
   reset: "Protected draft cleared. Choose another supported fictional programme when ready.",
   "already-submitted":
     "This sample application was already submitted and is now read-only. Reopen your confirmation receipt below.",
   conflict:
     "This protected draft changed in another tab or browser window. Your latest server draft was preserved—review the updated values or refresh before saving again.",
-  invalid: "Choose sample values allowed by the selected fictional agency programme rules.",
+  invalid: "Choose sample values or built-in sample documents allowed by the selected fictional agency programme rules.",
   "stale-session":
     "That form came from an earlier or signed-out session. Your protected draft and current session were not changed.",
 };
@@ -70,6 +75,7 @@ export async function ApplicantDraftView({
     agency && supportedPrograms.some((program) => program.id === agency) ? agency : "harbor";
   const activePolicy = draft ? agencies[draft.agency] : undefined;
   const activeProgram = draft ? getProgramById(draft.agency) : undefined;
+  const agencyDocuments = draft ? listSampleDraftDocuments(draft.agency) : [];
 
   return (
     <div className="container narrow page stack">
@@ -378,6 +384,74 @@ export async function ApplicantDraftView({
                 </Link>
               </div>
             </form>
+          </section>
+
+          <section className="card stack" aria-labelledby="supporting-documents-heading">
+            <div className="split">
+              <div>
+                <h2 id="supporting-documents-heading">
+                  Supporting-document checklist ({activePolicy.name} requirements)
+                </h2>
+                <p className="field-hint">
+                  Review the programme&apos;s fictional document requirements below and attach or remove
+                  built-in sample documents (optional for this milestone; no file uploads or real
+                  documents are accepted).
+                </p>
+              </div>
+              <span className="badge status-limited" data-testid="account-draft-doc-count">
+                {draft.attachedDocuments.length} / {agencyDocuments.length} attached
+              </span>
+            </div>
+
+            <div className="notice-banner" role="note">
+              <strong>Synthetic fixtures only:</strong> Attached sample documents represent{" "}
+              {activeProgram.name} requirements locally in SQLite so you can test review and receipt
+              summaries. Drafts remain submittable with zero or more sample attachments.
+            </div>
+
+            <ul className="rows" aria-label="Supporting document requirements checklist">
+              {agencyDocuments.map((doc) => {
+                const isAttached = (draft.attachedDocuments as readonly string[]).includes(doc.id);
+                return (
+                  <li key={doc.id} data-testid={`draft-doc-row-${doc.id}`}>
+                    <div className="stack">
+                      <strong>{doc.requirement}</strong>
+                      <span>
+                        {doc.title} · <small>{doc.fixtureNote}</small>
+                      </span>
+                    </div>
+                    <div className="actions">
+                      <span
+                        className={`badge ${isAttached ? "status-open" : "status-limited"}`}
+                        data-testid={`draft-doc-status-${doc.id}`}
+                      >
+                        {isAttached ? "Attached (Sample fixture)" : "Optional · Not attached"}
+                      </span>
+                      <form
+                        key={`${account.id}:${draft.id}:v${draft.revision}:${doc.id}:${isAttached ? "1" : "0"}`}
+                        action={
+                          isAttached
+                            ? removeApplicantAccountDocument
+                            : attachApplicantAccountDocument
+                        }
+                      >
+                        <input type="hidden" name="sessionId" value={session.sessionId} />
+                        <input type="hidden" name="draftId" value={draft.id} />
+                        <input type="hidden" name="agency" value={draft.agency} />
+                        <input type="hidden" name="revision" value={String(draft.revision)} />
+                        <input type="hidden" name="documentId" value={doc.id} />
+                        <button
+                          className={`button compact ${isAttached ? "secondary" : ""}`}
+                          type="submit"
+                        >
+                          {isAttached ? `Remove ${doc.shortLabel}` : `Attach ${doc.shortLabel}`}
+                        </button>
+                      </form>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
           </section>
         </div>
       )}

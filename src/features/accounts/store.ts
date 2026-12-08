@@ -20,6 +20,7 @@ import {
   accountReturnKeyLifetime,
   accountSessionLifetime,
   calculateApplicantProfileProgress,
+  getSampleDraftDocument,
   isAccountPreset,
   isApplicantIdentityStatus,
   isApplicantLocationPreset,
@@ -27,7 +28,12 @@ import {
   isApplicantSetupPreset,
   isAuthProvider,
   isReturnKeyFormat,
+  isSampleDraftDocumentForAgency,
   normalizeReturnKey,
+  normalizeSampleDraftDocuments,
+  parseStoredSampleDraftDocuments,
+  parseSubmittedDocumentSnapshot,
+  sampleDraftDocumentCatalog,
   type AccountPresetId,
   type AccountRole,
   type ApplicantIdentityState,
@@ -37,9 +43,12 @@ import {
   type ApplicantProfileState,
   type ApplicantSetupPresetId,
   type AuthProviderId,
+  type SampleDraftDocumentId,
+  type SampleDraftDocumentsCatalog,
   type SandboxAccount,
   type SandboxSessionInfo,
   type SandboxWorkspaceState,
+  type SubmittedSampleDocumentSnapshot,
 } from "./config";
 
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -53,6 +62,20 @@ export type AccountStoreOptions = {
   nowSeconds?: () => number;
   sessionTtlSeconds?: number;
   returnKeyTtlSeconds?: number;
+  sampleDocumentsCatalog?: () => SampleDraftDocumentsCatalog;
+};
+
+export type DocumentSnapshotMigrationReport = {
+  migratedEmptyCount: number;
+  migratedWithSnapshotCount: number;
+  recoveredIdsCount: number;
+  unrecoverableEntries: Array<{
+    accountId: string;
+    draftId: string;
+    agency: string;
+    documentId: string | null;
+    reason: string;
+  }>;
 };
 
 export type ResolvedAccountSession = {
@@ -147,6 +170,8 @@ export type AccountApplicationDraft = {
   rentArrears: number | null;
   applicantPreset: ApplicantPreset | null;
   landlordPreset: LandlordPreset | null;
+  attachedDocuments: SampleDraftDocumentId[];
+  submittedDocuments: SubmittedSampleDocumentSnapshot[] | null;
   declaration: boolean;
   status: DraftStatus;
   confirmationCode: string | null;
@@ -244,6 +269,8 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
   const nowSeconds = options.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
   const defaultTtl = options.sessionTtlSeconds ?? accountSessionLifetime;
   const defaultReturnKeyTtl = options.returnKeyTtlSeconds ?? accountReturnKeyLifetime;
+  const getSampleCatalog =
+    options.sampleDocumentsCatalog ?? (() => sampleDraftDocumentCatalog);
 
   db.exec(`
     PRAGMA busy_timeout = 5000;
@@ -320,6 +347,8 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
       status TEXT NOT NULL DEFAULT 'draft',
       confirmation_code TEXT,
       submitted_at TEXT,
+      sample_documents TEXT NOT NULL DEFAULT '[]',
+      submitted_documents_snapshot TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       FOREIGN KEY (account_id) REFERENCES sandbox_accounts (id) ON DELETE CASCADE
@@ -348,6 +377,136 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
   if (!accountDraftColumns.some((column) => column.name === "submitted_at")) {
     db.exec("ALTER TABLE account_application_drafts ADD COLUMN submitted_at TEXT");
   }
+  if (!accountDraftColumns.some((column) => column.name === "sample_documents")) {
+    db.exec("ALTER TABLE account_application_drafts ADD COLUMN sample_documents TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!accountDraftColumns.some((column) => column.name === "submitted_documents_snapshot")) {
+    db.exec("ALTER TABLE account_application_drafts ADD COLUMN submitted_documents_snapshot TEXT");
+  }
+
+  const documentMigrationReport: DocumentSnapshotMigrationReport = {
+    migratedEmptyCount: 0,
+    migratedWithSnapshotCount: 0,
+    recoveredIdsCount: 0,
+    unrecoverableEntries: [],
+  };
+
+  function migrateSubmittedDocumentSnapshots() {
+    const legacySubmitted = db
+      .prepare(
+        `
+        SELECT account_id, id, agency, sample_documents
+        FROM account_application_drafts
+        WHERE status = 'submitted' AND submitted_documents_snapshot IS NULL
+      `
+      )
+      .all() as Array<{
+      account_id: string;
+      id: string;
+      agency: string;
+      sample_documents: string | null;
+    }>;
+
+    if (legacySubmitted.length === 0) return;
+
+    const catalog = getSampleCatalog();
+    const updateSnapshotStmt = db.prepare(
+      `
+      UPDATE account_application_drafts
+      SET submitted_documents_snapshot = ?
+      WHERE account_id = ? AND id = ? AND status = 'submitted' AND submitted_documents_snapshot IS NULL
+    `
+    );
+
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const row of legacySubmitted) {
+        const rawDocs = row.sample_documents;
+        if (rawDocs === null || rawDocs.trim() === "" || rawDocs.trim() === "[]") {
+          updateSnapshotStmt.run("[]", row.account_id, row.id);
+          documentMigrationReport.migratedEmptyCount += 1;
+          continue;
+        }
+
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(rawDocs);
+        } catch {
+          parsed = null;
+        }
+
+        if (!Array.isArray(parsed)) {
+          updateSnapshotStmt.run("[]", row.account_id, row.id);
+          documentMigrationReport.unrecoverableEntries.push({
+            accountId: row.account_id,
+            draftId: row.id,
+            agency: row.agency,
+            documentId: null,
+            reason:
+              "Historical sample_documents JSON could not be parsed; document selection snapshot is empty.",
+          });
+          documentMigrationReport.migratedWithSnapshotCount += 1;
+          continue;
+        }
+
+        const snapshot: SubmittedSampleDocumentSnapshot[] = [];
+        const seen = new Set<string>();
+        const validAgency = isSupportedDraftAgency(row.agency) ? row.agency : null;
+
+        for (const item of parsed) {
+          if (typeof item !== "string" || item.trim() === "") {
+            documentMigrationReport.unrecoverableEntries.push({
+              accountId: row.account_id,
+              draftId: row.id,
+              agency: row.agency,
+              documentId: null,
+              reason: "Malformed sample document entry inside historical submission could not be recovered.",
+            });
+            continue;
+          }
+          if (seen.has(item)) continue;
+          seen.add(item);
+
+          const matched = validAgency
+            ? getSampleDraftDocument(validAgency, item, catalog)
+            : undefined;
+          if (matched) {
+            snapshot.push({
+              id: matched.id,
+              title: matched.title,
+              requirement: matched.requirement,
+            });
+            documentMigrationReport.recoveredIdsCount += 1;
+          } else {
+            snapshot.push({
+              id: item,
+              title: `Unavailable sample fixture (${item})`,
+              requirement:
+                "Original requirement unavailable after fixture catalogue change prior to snapshot migration",
+              unrecoverable: true,
+            });
+            documentMigrationReport.unrecoverableEntries.push({
+              accountId: row.account_id,
+              draftId: row.id,
+              agency: row.agency,
+              documentId: item,
+              reason:
+                "Fixture ID is absent from the current catalogue; original display title and requirement label could not be recovered.",
+            });
+          }
+        }
+
+        updateSnapshotStmt.run(JSON.stringify(snapshot), row.account_id, row.id);
+        documentMigrationReport.migratedWithSnapshotCount += 1;
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  migrateSubmittedDocumentSnapshots();
 
   function mapAccountRow(row: {
     id: string;
@@ -1176,6 +1335,7 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
           id, agency, revision, months, reason, household_size, income_band,
           rent_arrears, applicant_preset, landlord_preset,
           declaration, status, confirmation_code, submitted_at,
+          sample_documents, submitted_documents_snapshot,
           created_at, updated_at
         FROM account_application_drafts
         WHERE account_id = ?
@@ -1197,12 +1357,28 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
           status: string;
           confirmation_code: string | null;
           submitted_at: string | null;
+          sample_documents: string | null;
+          submitted_documents_snapshot: string | null;
           created_at: string;
           updated_at: string;
         }
       | undefined;
 
     if (!row || !isSupportedDraftAgency(row.agency)) return null;
+    const status = row.status === "submitted" ? "submitted" : "draft";
+    const snapshot =
+      status === "submitted"
+        ? (parseSubmittedDocumentSnapshot(row.submitted_documents_snapshot) ?? [])
+        : null;
+    const attachedDocuments =
+      status === "submitted" && snapshot
+        ? (snapshot.map((entry) => entry.id) as SampleDraftDocumentId[])
+        : parseStoredSampleDraftDocuments(
+            row.agency,
+            row.sample_documents,
+            getSampleCatalog()
+          );
+
     return {
       id: row.id,
       agency: row.agency,
@@ -1214,8 +1390,10 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
       rentArrears: row.rent_arrears ?? null,
       applicantPreset: (row.applicant_preset as ApplicantPreset | null) ?? null,
       landlordPreset: (row.landlord_preset as LandlordPreset | null) ?? null,
+      attachedDocuments,
+      submittedDocuments: snapshot,
       declaration: Boolean(row.declaration),
-      status: row.status === "submitted" ? "submitted" : "draft",
+      status,
       confirmationCode: row.confirmation_code ?? null,
       submittedAt: row.submitted_at ?? null,
       createdAt: row.created_at,
@@ -1288,9 +1466,9 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
         INSERT INTO account_application_drafts (
           account_id, id, agency, revision, months, reason,
           household_size, income_band, rent_arrears, applicant_preset, landlord_preset,
-          declaration, status, confirmation_code, submitted_at,
+          declaration, status, confirmation_code, submitted_at, sample_documents,
           created_at, updated_at
-        ) VALUES (?, ?, ?, 1, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, 'draft', NULL, NULL, ?, ?)
+        ) VALUES (?, ?, ?, 1, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, 'draft', NULL, NULL, '[]', ?, ?)
       `
       ).run(resolved.account.id, id, agency, nowIso, nowIso);
 
@@ -1306,6 +1484,8 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
         rentArrears: null,
         applicantPreset: null,
         landlordPreset: null,
+        attachedDocuments: [],
+        submittedDocuments: null,
         declaration: false,
         status: "draft",
         confirmationCode: null,
@@ -1530,6 +1710,144 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     };
   }
 
+  function updateAccountDraftDocument(
+    token: unknown,
+    expectedSessionId: unknown,
+    input: {
+      expectedDraftId: unknown;
+      expectedAgency: unknown;
+      expectedRevision: unknown;
+      documentId: unknown;
+    },
+    mode: "attach" | "remove"
+  ): AccountDraftOutcome {
+    const expectedRevision = parseProfileRevision(input.expectedRevision);
+    let resolved: ResolvedAccountSession | undefined;
+    let draft: AccountApplicationDraft | null = null;
+
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const now = nowSeconds();
+      const guard = checkApplicantDraftGuard(token, expectedSessionId, now);
+      if (!guard.ok) {
+        db.exec("ROLLBACK");
+        return guard;
+      }
+      resolved = guard.resolved;
+
+      const current = readAccountDraftRow(resolved.account.id);
+      if (
+        !current ||
+        !isUuid(input.expectedDraftId) ||
+        !isSupportedDraftAgency(input.expectedAgency) ||
+        expectedRevision === undefined ||
+        expectedRevision < 1 ||
+        current.id !== input.expectedDraftId ||
+        current.agency !== input.expectedAgency ||
+        current.revision !== expectedRevision
+      ) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "revision-conflict" };
+      }
+      if (current.status === "submitted") {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "already-submitted" };
+      }
+      const catalog = getSampleCatalog();
+      if (!isSampleDraftDocumentForAgency(current.agency, input.documentId, catalog)) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "invalid-input" };
+      }
+
+      const rawNext =
+        mode === "attach"
+          ? [...current.attachedDocuments, input.documentId]
+          : current.attachedDocuments.filter((id) => id !== input.documentId);
+      const nextDocuments = normalizeSampleDraftDocuments(current.agency, rawNext, catalog);
+      const changed =
+        nextDocuments.length !== current.attachedDocuments.length ||
+        nextDocuments.some((id, index) => id !== current.attachedDocuments[index]);
+
+      if (!changed) {
+        db.exec("COMMIT");
+        draft = current;
+      } else {
+        const nextRevision = current.revision + 1;
+        const nowIso = new Date(now * 1000).toISOString();
+        const updated = db
+          .prepare(
+            `
+            UPDATE account_application_drafts
+            SET
+              revision = ?,
+              sample_documents = ?,
+              updated_at = ?
+            WHERE account_id = ? AND id = ? AND agency = ? AND revision = ? AND status = 'draft'
+          `
+          )
+          .run(
+            nextRevision,
+            JSON.stringify(nextDocuments),
+            nowIso,
+            resolved.account.id,
+            current.id,
+            current.agency,
+            current.revision
+          );
+
+        if (updated.changes !== 1) {
+          db.exec("ROLLBACK");
+          return { ok: false, reason: "revision-conflict" };
+        }
+
+        db.exec("COMMIT");
+        draft = {
+          ...current,
+          revision: nextRevision,
+          attachedDocuments: nextDocuments,
+          updatedAt: nowIso,
+        };
+      }
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+
+    return {
+      ok: true,
+      account: resolved.account,
+      session: resolved.session,
+      draft,
+      completionPercent: draftCompletionPercent(draft),
+    };
+  }
+
+  function attachApplicantAccountDocument(
+    token: unknown,
+    expectedSessionId: unknown,
+    input: {
+      expectedDraftId: unknown;
+      expectedAgency: unknown;
+      expectedRevision: unknown;
+      documentId: unknown;
+    }
+  ): AccountDraftOutcome {
+    return updateAccountDraftDocument(token, expectedSessionId, input, "attach");
+  }
+
+  function removeApplicantAccountDocument(
+    token: unknown,
+    expectedSessionId: unknown,
+    input: {
+      expectedDraftId: unknown;
+      expectedAgency: unknown;
+      expectedRevision: unknown;
+      documentId: unknown;
+    }
+  ): AccountDraftOutcome {
+    return updateAccountDraftDocument(token, expectedSessionId, input, "remove");
+  }
+
   function submitApplicantAccountDraft(
     token: unknown,
     expectedSessionId: unknown,
@@ -1611,6 +1929,29 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
         const nowIso = new Date(now * 1000).toISOString();
         const confirmationCode = `HB-SIM-${randomBytes(4).toString("hex").toUpperCase()}`;
         const nextRevision = current.revision + 1;
+        const catalog = getSampleCatalog();
+        const snapshot: SubmittedSampleDocumentSnapshot[] = [];
+        const seenSnapshotIds = new Set<string>();
+        for (const docId of current.attachedDocuments) {
+          if (seenSnapshotIds.has(docId)) continue;
+          seenSnapshotIds.add(docId);
+          const matched = getSampleDraftDocument(current.agency, docId, catalog);
+          if (matched) {
+            snapshot.push({
+              id: matched.id,
+              title: matched.title,
+              requirement: matched.requirement,
+            });
+          } else {
+            snapshot.push({
+              id: docId,
+              title: `Unavailable sample fixture (${docId})`,
+              requirement:
+                "Original requirement unavailable after fixture catalogue change prior to submission",
+              unrecoverable: true,
+            });
+          }
+        }
         const updated = db
           .prepare(
             `
@@ -1620,6 +1961,7 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
               status = 'submitted',
               confirmation_code = ?,
               submitted_at = ?,
+              submitted_documents_snapshot = ?,
               revision = ?,
               updated_at = ?
             WHERE account_id = ? AND id = ? AND agency = ? AND revision = ? AND status = 'draft'
@@ -1628,6 +1970,7 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
           .run(
             confirmationCode,
             nowIso,
+            JSON.stringify(snapshot),
             nextRevision,
             nowIso,
             resolved.account.id,
@@ -1644,6 +1987,8 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
         db.exec("COMMIT");
         submittedDraft = {
           ...current,
+          attachedDocuments: snapshot.map((entry) => entry.id) as SampleDraftDocumentId[],
+          submittedDocuments: snapshot,
           declaration: true,
           status: "submitted",
           confirmationCode,
@@ -1727,8 +2072,14 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     startApplicantAccountDraft,
     saveApplicantAccountDraft,
     resetApplicantAccountDraft,
+    attachApplicantAccountDocument,
+    removeApplicantAccountDocument,
     submitApplicantAccountDraft,
     getApplicantAccountReceipt,
+    getDocumentMigrationReport: (): DocumentSnapshotMigrationReport => ({
+      ...documentMigrationReport,
+      unrecoverableEntries: [...documentMigrationReport.unrecoverableEntries],
+    }),
   };
 }
 

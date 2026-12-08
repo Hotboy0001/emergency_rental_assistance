@@ -3,7 +3,12 @@ import { agencies, draftCompletion } from "@/features/drafts/config";
 import { draftMessages } from "@/features/drafts/messages";
 import { getProgramById } from "@/lib/programs";
 import { signOutAccount } from "./actions";
-import type { SandboxAccount } from "./config";
+import {
+  resolveDisplaySampleDocuments,
+  sampleDraftDocumentCatalog,
+  type SampleDraftDocumentsCatalog,
+  type SandboxAccount,
+} from "./config";
 import type { AccountApplicationDraft } from "./store";
 
 const copy = draftMessages["en-US"];
@@ -29,15 +34,19 @@ export function AccountDraftSummaryCard({
   draft,
   completionPercent,
   showSteps = false,
+  sampleCatalog = sampleDraftDocumentCatalog,
 }: {
   account: SandboxAccount;
   draft: AccountApplicationDraft;
   completionPercent: number;
   showSteps?: boolean;
+  sampleCatalog?: SampleDraftDocumentsCatalog;
 }) {
   const policy = agencies[draft.agency];
   const program = getProgramById(draft.agency);
   const steps = draftCompletion(draft).steps;
+  const displayedDocuments = resolveDisplaySampleDocuments(draft, sampleCatalog);
+  const hasUnrecoverableSnapshot = displayedDocuments.some((doc) => doc.unrecoverable);
 
   return (
     <section className="card stack" aria-labelledby="account-draft-summary-card-heading">
@@ -149,6 +158,34 @@ export function AccountDraftSummaryCard({
           </dd>
         </div>
       </dl>
+
+      <div className="stack" data-testid="summary-draft-documents">
+        <h3>Optional supporting documents (Sample fixtures)</h3>
+        {hasUnrecoverableSnapshot && (
+          <p className="field-hint" data-testid="summary-draft-documents-unrecoverable">
+            Some historical sample document labels from a pre-snapshot submission could not be
+            recovered after a fixture catalogue change.
+          </p>
+        )}
+        {displayedDocuments.length === 0 ? (
+          <p className="field-hint">
+            None attached (optional sample documents; no file upload occurred).
+          </p>
+        ) : (
+          <ul className="rows" aria-label="Attached sample supporting documents">
+            {displayedDocuments.map((doc) => (
+              <li key={doc.id} data-testid={`summary-draft-document-${doc.id}`}>
+                <span>
+                  <strong>{doc.title}</strong> · {doc.requirement}
+                </span>
+                <span className="badge status-open">
+                  {doc.unrecoverable ? "Unrecoverable fixture" : "Sample fixture"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </section>
   );
 }
