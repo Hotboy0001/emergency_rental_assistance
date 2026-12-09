@@ -25,7 +25,8 @@ type SafeAccountPath =
   | "/workspace/applicant/draft"
   | "/workspace/applicant/draft/review"
   | "/workspace/applicant/draft/receipt"
-  | "/workspace/landlord";
+  | "/workspace/landlord"
+  | "/workspace/landlord/requests";
 
 function allowlistedNextPath(value: unknown, fallback: SafeAccountPath): SafeAccountPath {
   if (
@@ -41,7 +42,8 @@ function allowlistedNextPath(value: unknown, fallback: SafeAccountPath): SafeAcc
     value === "/workspace/applicant/draft" ||
     value === "/workspace/applicant/draft/review" ||
     value === "/workspace/applicant/draft/receipt" ||
-    value === "/workspace/landlord"
+    value === "/workspace/landlord" ||
+    value === "/workspace/landlord/requests"
   ) {
     return value;
   }
@@ -486,4 +488,92 @@ export async function submitApplicantAccountDraft(formData: FormData) {
   revalidatePath("/workspace/applicant");
   const notice = outcome.alreadySubmitted ? "already-submitted" : "submitted";
   redirect(`${receiptPath}?id=${outcome.draft.id}&notice=${notice}`);
+}
+
+export async function shareSubmittedDraftWithLandlord(formData: FormData) {
+  const jar = await cookies();
+  const token = jar.get(accountCookie)?.value ?? "";
+  const draftId = formData.get("draftId");
+  const outcome = accountStore().shareDraftWithLandlord(token, formData.get("sessionId"), {
+    expectedDraftId: draftId,
+    expectedAgency: formData.get("agency"),
+    landlordAccountId: formData.get("landlordAccountId"),
+  });
+
+  const receiptPath = "/workspace/applicant/draft/receipt";
+  const idQuery = typeof draftId === "string" && draftId ? `id=${encodeURIComponent(draftId)}&` : "";
+
+  if (!outcome.ok) {
+    if (outcome.reason === "session") {
+      jar.delete(accountCookie);
+      redirect("/sign-in?reason=signin-required");
+    }
+    if (outcome.reason === "role") {
+      forbidden();
+    }
+    if (outcome.reason === "duplicate-request") {
+      redirect(`${receiptPath}?${idQuery}notice=already-shared`);
+    }
+    if (outcome.reason === "invalid-landlord") {
+      redirect(`${receiptPath}?${idQuery}notice=invalid-landlord`);
+    }
+    if (outcome.reason === "not-submitted") {
+      redirect("/workspace/applicant/draft");
+    }
+    if (outcome.reason === "revision-conflict") {
+      redirect(`${receiptPath}?${idQuery}notice=share-conflict`);
+    }
+    redirect(`${receiptPath}?${idQuery}notice=stale-session`);
+  }
+
+  revalidatePath(receiptPath);
+  revalidatePath("/workspace/applicant");
+  revalidatePath("/workspace/landlord");
+  revalidatePath("/workspace/landlord/requests");
+  redirect(`${receiptPath}?id=${outcome.request.draftId}&notice=shared`);
+}
+
+export async function respondToLandlordVerificationRequest(formData: FormData) {
+  const jar = await cookies();
+  const token = jar.get(accountCookie)?.value ?? "";
+  const requestId = formData.get("requestId");
+  const outcome = accountStore().respondToLandlordRequest(token, formData.get("sessionId"), {
+    expectedRequestId: requestId,
+    expectedApplicantId: formData.get("applicantAccountId"),
+    expectedDraftId: formData.get("draftId"),
+    expectedAgency: formData.get("agency"),
+    expectedRevision: formData.get("revision"),
+    decision: formData.get("decision"),
+    notePreset: formData.get("notePreset"),
+  });
+
+  const listPath = "/workspace/landlord/requests";
+  const detailPath =
+    typeof requestId === "string" && /^[0-9a-f-]{36}$/i.test(requestId)
+      ? `${listPath}/${requestId}`
+      : listPath;
+
+  if (!outcome.ok) {
+    if (outcome.reason === "session") {
+      jar.delete(accountCookie);
+      redirect("/sign-in?reason=signin-required");
+    }
+    if (outcome.reason === "role" || outcome.reason === "forbidden") {
+      forbidden();
+    }
+    if (outcome.reason === "revision-conflict") {
+      redirect(`${detailPath}?notice=conflict`);
+    }
+    if (outcome.reason === "invalid-input") {
+      redirect(`${detailPath}?notice=invalid`);
+    }
+    redirect(`${detailPath}?notice=stale-session`);
+  }
+
+  revalidatePath(listPath);
+  revalidatePath(detailPath);
+  revalidatePath("/workspace/landlord");
+  revalidatePath("/workspace/applicant");
+  revalidatePath("/workspace/applicant/draft/receipt");
+  redirect(`${detailPath}?notice=${outcome.request.status}`);
 }

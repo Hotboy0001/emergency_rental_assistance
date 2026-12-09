@@ -2184,3 +2184,299 @@ test("protected applicant draft checklist attaches and removes sample documents,
   await expect(page.getByText("Sample agency Harbor County")).toBeVisible();
   await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");
 });
+
+test("protected sandbox landlord requests share submitted lease and arrears details, enforce owner and landlord isolation, reject duplicate shares and stale responses, and keep receipts immutable", async ({
+  browser,
+  page,
+}) => {
+  test.setTimeout(180_000);
+
+  // 1. Signed-out visitor to landlord requests redirects to sign-in; keep anonymous draft separate
+  await page.goto("/workspace/landlord/requests");
+  await expect(page).toHaveURL(/\/sign-in\?reason=signin-required/, { timeout: 15_000 });
+
+  await page.goto("/applicant/new-application");
+  await page.getByLabel("Sample agency").selectOption("harbor");
+  await page.getByRole("button", { name: "Start a demo draft" }).click();
+  await page.getByLabel("Months of outstanding rent").selectOption("3");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible({ timeout: 15_000 });
+
+  // 2. Enroll Landlord 1 and capture server-generated landlord account ID
+  const landlord1Context = await browser.newContext();
+  const landlord2Context = await browser.newContext();
+  try {
+    const landlord1Page = await landlord1Context.newPage();
+    await landlord1Page.goto("/sign-in");
+    await expect(landlord1Page.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+    await landlord1Page.getByRole("button", { name: "Continue past demo check" }).click();
+    await landlord1Page.getByLabel("Synthetic account preset").selectOption("taylor-chen");
+    await landlord1Page.getByRole("button", { name: "Email and password · Demo" }).click();
+    await landlord1Page.getByRole("button", { name: "Start fresh sample account" }).click();
+    await expect(landlord1Page).toHaveURL(/\/account/, { timeout: 15_000 });
+
+    await landlord1Page.getByRole("link", { name: "Open protected landlord workspace" }).click();
+    await expect(landlord1Page).toHaveURL(/\/workspace\/landlord/, { timeout: 15_000 });
+    const landlord1Id =
+      (await landlord1Page.getByTestId("landlord-account-id").textContent())?.trim() ?? "";
+    expect(landlord1Id.length).toBeGreaterThan(10);
+    await expect(landlord1Page.getByTestId("workspace-landlord-request-count")).toHaveText(
+      "0 linked request(s)"
+    );
+
+    // 3. Enroll a second independent Landlord account (Landlord 2)
+    const landlord2Page = await landlord2Context.newPage();
+    await landlord2Page.goto("/sign-in");
+    await expect(landlord2Page.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+    await landlord2Page.getByRole("button", { name: "Continue past demo check" }).click();
+    await landlord2Page.getByLabel("Synthetic account preset").selectOption("taylor-chen");
+    await landlord2Page.getByRole("button", { name: "Google · Demo" }).click();
+    await landlord2Page.getByRole("button", { name: "Start fresh sample account" }).click();
+    await expect(landlord2Page).toHaveURL(/\/account/, { timeout: 15_000 });
+
+    // 4. Enroll Avery (Applicant), attach lease + income fixtures, submit, and share explicitly with Landlord 1
+    await page.goto("/sign-in");
+    await expect(page.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+    await page.getByRole("button", { name: "Continue past demo check" }).click();
+    await page.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+    await page.getByRole("button", { name: "Google · Demo" }).click();
+    await page.getByRole("button", { name: "Start fresh sample account" }).click();
+    await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+
+    await page.getByRole("button", { name: "Generate sandbox return key" }).click();
+    const averyReturnKey =
+      (await page.getByTestId("issued-return-key").textContent())?.trim() ?? "";
+    expect(averyReturnKey).toMatch(/^HBRK-/);
+
+    await page.goto("/workspace/applicant/draft");
+    await page.getByLabel("Supported fictional programme", { exact: true }).selectOption("cedar");
+    await page.getByRole("button", { name: "Start protected sample draft" }).click();
+    await expect(page).toHaveURL(/\/workspace\/applicant\/draft\?notice=started/, {
+      timeout: 15_000,
+    });
+    const averyDraftId = (await page.getByTestId("account-draft-id").textContent())?.trim() ?? "";
+
+    await page.getByRole("button", { name: "Attach Sample Cedar Lease" }).click();
+    await expect(page).toHaveURL(/\/workspace\/applicant\/draft\?notice=doc-attached/, {
+      timeout: 15_000,
+    });
+    await expect(page.getByTestId("account-draft-revision")).toHaveText("v2");
+    await page.getByRole("button", { name: "Attach Synthetic Income Notice" }).click();
+    await expect(page.getByTestId("account-draft-revision")).toHaveText("v3", { timeout: 15_000 });
+
+    await page.getByLabel("Months of outstanding rent").selectOption("3");
+    await page.getByLabel("Reason for requesting help").selectOption("lost-income");
+    await page.getByLabel("Sample household size").selectOption("2");
+    await page.getByLabel("Synthetic monthly household income").selectOption("under-2000");
+    await page.getByLabel("Sample past-due rent balance (USD, 0–25,000)").fill("2400");
+    await page.getByLabel("Synthetic applicant profile preset").selectOption("avery-morgan");
+    await page.getByLabel("Synthetic landlord / property preset").selectOption("cedar-commons");
+    await page.getByRole("button", { name: "Save protected draft" }).click();
+    await expect(page).toHaveURL(/\/workspace\/applicant\/draft\?notice=saved/, { timeout: 15_000 });
+
+    await page.getByRole("link", { name: "Review & simulated submit" }).click();
+    await page
+      .getByLabel(
+        "I understand this is a synthetic prototype draft and not a real assistance application."
+      )
+      .check();
+    await page.getByRole("button", { name: "Submit sample application (Demo)" }).click();
+    await expect(page).toHaveURL(
+      new RegExp(`/workspace/applicant/draft/receipt\\?id=${averyDraftId}&notice=submitted`),
+      { timeout: 15_000 }
+    );
+    const confirmationCode =
+      (await page.getByTestId("account-receipt-code").textContent())?.trim() ?? "";
+    expect(confirmationCode).toMatch(/^HB-SIM-[A-F0-9]{8}$/);
+
+    // Invalid landlord ID is rejected cleanly
+    await page.getByLabel("Target sandbox landlord account ID").fill("not-a-valid-landlord-id");
+    await page.getByRole("button", { name: "Share with sandbox landlord" }).click();
+    await expect(page).toHaveURL(/notice=invalid-landlord/, { timeout: 15_000 });
+
+    // Capture a second tab on the share form to test duplicate share rejection
+    const duplicateShareTab = await page.context().newPage();
+    await duplicateShareTab.goto(`/workspace/applicant/draft/receipt?id=${averyDraftId}`);
+
+    await page.getByLabel("Target sandbox landlord account ID").fill(landlord1Id);
+    await page.getByRole("button", { name: "Share with sandbox landlord" }).click();
+    await expect(page).toHaveURL(
+      new RegExp(`/workspace/applicant/draft/receipt\\?id=${averyDraftId}&notice=shared`),
+      { timeout: 15_000 }
+    );
+    await expect(page.getByTestId("applicant-landlord-request-status")).toHaveText(
+      "Pending landlord review"
+    );
+    const requestId =
+      (await page.getByTestId("applicant-landlord-request-id").textContent())?.trim() ?? "";
+    expect(requestId).toMatch(/^[0-9a-f-]{36}$/i);
+
+    // Duplicate share attempt from stale tab returns already-shared & keeps single request
+    await duplicateShareTab.getByLabel("Target sandbox landlord account ID").fill(landlord1Id);
+    await duplicateShareTab.getByRole("button", { name: "Share with sandbox landlord" }).click();
+    await expect(duplicateShareTab).toHaveURL(/notice=already-shared/, { timeout: 15_000 });
+    await expect(duplicateShareTab.getByTestId("applicant-landlord-request-id")).toHaveText(
+      requestId
+    );
+    await duplicateShareTab.close();
+
+    // 5. Linked Landlord 1 reviews minimal lease & arrears details, confirms, & rejects stale response
+    await landlord1Page.reload();
+    await expect(landlord1Page.getByTestId("workspace-landlord-request-count")).toHaveText(
+      "1 linked request(s)"
+    );
+    await landlord1Page.getByRole("link", { name: "Open landlord verification requests" }).click();
+    await expect(landlord1Page).toHaveURL(/\/workspace\/landlord\/requests/, { timeout: 15_000 });
+    await expect(landlord1Page.getByTestId(`landlord-request-row-${requestId}`)).toBeVisible();
+
+    await landlord1Page.getByRole("link", { name: "Review request" }).click();
+    await expect(landlord1Page).toHaveURL(
+      new RegExp(`/workspace/landlord/requests/${requestId}`),
+      { timeout: 15_000 }
+    );
+    await expect(landlord1Page.getByTestId("landlord-detail-agency")).toHaveText("Cedar City");
+    await expect(landlord1Page.getByTestId("landlord-detail-property")).toHaveText(
+      "Cedar Commons LLC (Demo Landlord)"
+    );
+    await expect(landlord1Page.getByTestId("landlord-detail-months")).toHaveText("3");
+    await expect(landlord1Page.getByTestId("landlord-detail-arrears")).toHaveText("$2,400");
+    await expect(landlord1Page.getByTestId("landlord-detail-lease")).toHaveText(
+      "Sample Lease Agreement — Cedar Commons Unit 2A"
+    );
+    // Applicant-private fields are never shown to the landlord
+    await expect(landlord1Page.getByText("Under $2,000 / month")).toHaveCount(0);
+    await expect(landlord1Page.getByText("Loss of income")).toHaveCount(0);
+    await expect(landlord1Page.getByText("Synthetic Income & Benefit Notice")).toHaveCount(0);
+
+    // Open stale landlord response tab at v1 before confirming
+    const staleLandlordTab = await landlord1Context.newPage();
+    await staleLandlordTab.goto(`/workspace/landlord/requests/${requestId}`);
+    await expect(staleLandlordTab.getByTestId("landlord-detail-revision")).toHaveText("v1");
+
+    // Verify compatible note options per decision & reset behavior
+    await landlord1Page.getByLabel("Confirm lease & arrears details").check();
+    await expect(
+      landlord1Page.locator('#landlord-response-note option[value="discrepancy-arrears"]')
+    ).toHaveCount(0);
+    await landlord1Page
+      .getByLabel("Synthetic response note")
+      .selectOption("confirmed-ledger-match");
+    await landlord1Page.getByRole("button", { name: "Save verification decision" }).click();
+    await expect(landlord1Page).toHaveURL(
+      new RegExp(`/workspace/landlord/requests/${requestId}\\?notice=confirmed`),
+      { timeout: 15_000 }
+    );
+    await expect(landlord1Page.getByTestId("landlord-detail-status")).toHaveText("Confirmed");
+    await expect(landlord1Page.getByTestId("landlord-detail-revision")).toHaveText("v2");
+
+    // Stale tab submitting discrepancy at v1 is rejected & preserves confirmed v2 decision
+    await staleLandlordTab.getByLabel("Flag discrepancy").check();
+    await expect(staleLandlordTab.getByLabel("Synthetic response note")).toHaveValue("none");
+    await staleLandlordTab
+      .getByLabel("Synthetic response note")
+      .selectOption("discrepancy-arrears");
+    await staleLandlordTab.getByRole("button", { name: "Save verification decision" }).click();
+    await expect(staleLandlordTab).toHaveURL(
+      new RegExp(`/workspace/landlord/requests/${requestId}\\?notice=conflict`),
+      { timeout: 15_000 }
+    );
+    await expect(staleLandlordTab.getByTestId("landlord-detail-status")).toHaveText("Confirmed");
+    await expect(staleLandlordTab.getByTestId("landlord-detail-revision")).toHaveText("v2");
+    await staleLandlordTab.close();
+
+    // Switching from confirmed (confirmed-ledger-match) to Flag discrepancy resets note to "none"
+    await expect(landlord1Page.getByLabel("Synthetic response note")).toHaveValue(
+      "confirmed-ledger-match"
+    );
+    await landlord1Page.getByLabel("Flag discrepancy").check();
+    await expect(landlord1Page.getByLabel("Synthetic response note")).toHaveValue("none");
+    await expect(
+      landlord1Page.locator('#landlord-response-note option[value="confirmed-ledger-match"]')
+    ).toHaveCount(0);
+
+    // Save discrepancy with "No additional synthetic note" ("none") -> v3, then switch back to confirmed
+    await landlord1Page.getByRole("button", { name: "Save verification decision" }).click();
+    await expect(landlord1Page).toHaveURL(
+      new RegExp(`/workspace/landlord/requests/${requestId}\\?notice=discrepancy`),
+      { timeout: 15_000 }
+    );
+    await expect(landlord1Page.getByTestId("landlord-detail-status")).toHaveText(
+      "Discrepancy flagged"
+    );
+    await expect(landlord1Page.getByTestId("landlord-detail-note")).toHaveText(
+      "No additional synthetic note"
+    );
+    await expect(landlord1Page.getByTestId("landlord-detail-revision")).toHaveText("v3");
+
+    // Save discrepancy with compatible discrepancy-arrears note -> v4
+    await landlord1Page.getByLabel("Flag discrepancy").check();
+    await landlord1Page
+      .getByLabel("Synthetic response note")
+      .selectOption("discrepancy-arrears");
+    await landlord1Page.getByRole("button", { name: "Save verification decision" }).click();
+    await expect(landlord1Page.getByTestId("landlord-detail-revision")).toHaveText("v4");
+
+    // Switch back to Confirm lease & arrears details -> incompatible discrepancy note resets to "none" -> save confirmed-ledger-match (v5)
+    await landlord1Page.getByLabel("Confirm lease & arrears details").check();
+    await expect(landlord1Page.getByLabel("Synthetic response note")).toHaveValue("none");
+    await landlord1Page
+      .getByLabel("Synthetic response note")
+      .selectOption("confirmed-ledger-match");
+    await landlord1Page.getByRole("button", { name: "Save verification decision" }).click();
+    await expect(landlord1Page.getByTestId("landlord-detail-status")).toHaveText("Confirmed");
+    await expect(landlord1Page.getByTestId("landlord-detail-revision")).toHaveText("v5");
+
+    // 6. Second Landlord (Landlord 2) cannot see or respond to the request
+    await landlord2Page.goto("/workspace/landlord/requests");
+    await expect(landlord2Page.getByTestId("landlord-requests-total")).toHaveText("0 total");
+    await expect(landlord2Page.getByTestId("landlord-requests-empty")).toBeVisible();
+
+    const deniedOtherLandlord = await landlord2Page.goto(
+      `/workspace/landlord/requests/${requestId}`
+    );
+    expect(deniedOtherLandlord?.status()).toBe(403);
+    await expect(landlord2Page.getByRole("heading", { name: "Access denied" })).toBeVisible();
+
+    // 7. Applicant cannot open landlord routes (403), signs out/returns, sees landlord confirmation, & receipt stays immutable
+    const deniedApplicantOnLandlord = await page.goto(`/workspace/landlord/requests/${requestId}`);
+    expect(deniedApplicantOnLandlord?.status()).toBe(403);
+    await expect(page.getByRole("heading", { name: "Access denied" })).toBeVisible();
+
+    await page.goto("/account");
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(/\/sign-in\?reason=signed-out/, { timeout: 15_000 });
+    await page.getByLabel("Sandbox return key").fill(averyReturnKey);
+    await page.getByRole("button", { name: "Return with sandbox key" }).click();
+    await expect(page).toHaveURL(/\/account\?notice=returned/, { timeout: 15_000 });
+
+    await page.getByRole("link", { name: "Open protected applicant workspace" }).click();
+    await expect(page.getByTestId("workspace-landlord-request-status")).toHaveText(
+      "Confirmed by landlord"
+    );
+    await page.getByRole("link", { name: "View submitted receipt" }).click();
+    await expect(page.getByTestId("applicant-landlord-request-status")).toHaveText(
+      "Confirmed by landlord"
+    );
+    await expect(page.getByTestId("applicant-landlord-request-note")).toHaveText(
+      "Past-due rent balance and unit lease details match landlord sample ledger"
+    );
+    // Original receipt & income document remain completely unchanged
+    await expect(page.getByTestId("account-receipt-code")).toHaveText(confirmationCode);
+    await expect(page.getByTestId("summary-draft-income-band")).toHaveText("Under $2,000 / month");
+    await expect(page.getByTestId("summary-draft-document-cedar-sample-lease")).toBeVisible();
+    await expect(page.getByTestId("summary-draft-document-cedar-sample-income")).toBeVisible();
+
+    // 8. Anonymous draft session stays intact & /privacy lists landlord_verification_requests
+    await page.goto("/privacy");
+    await expect(
+      page.getByText("landlord_verification_requests", { exact: true })
+    ).toBeVisible();
+
+    await page.goto("/applicant/new-application");
+    await expect(page.getByText("Sample agency Harbor County")).toBeVisible();
+    await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");
+  } finally {
+    await landlord1Context.close();
+    await landlord2Context.close();
+  }
+});

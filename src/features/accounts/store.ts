@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  agencies,
   draftCompletion,
   isAgency,
   isDraftComplete,
@@ -27,6 +28,9 @@ import {
   isApplicantPersonalPreset,
   isApplicantSetupPreset,
   isAuthProvider,
+  isCompatibleLandlordDecisionNote,
+  isLandlordRequestDecision,
+  isLandlordResponseNotePreset,
   isReturnKeyFormat,
   isSampleDraftDocumentForAgency,
   normalizeReturnKey,
@@ -43,6 +47,8 @@ import {
   type ApplicantProfileState,
   type ApplicantSetupPresetId,
   type AuthProviderId,
+  type LandlordRequestStatus,
+  type LandlordResponseNotePresetId,
   type SampleDraftDocumentId,
   type SampleDraftDocumentsCatalog,
   type SandboxAccount,
@@ -234,6 +240,101 @@ export type AccountReceiptOutcome =
       reason: "session" | "role" | "forbidden";
     };
 
+export type LandlordVerificationRequest = {
+  id: string;
+  applicantAccountId: string;
+  landlordAccountId: string;
+  draftId: string;
+  agency: Agency;
+  confirmationCode: string;
+  propertyPreset: LandlordPreset;
+  applicantPreset: ApplicantPreset | null;
+  months: number;
+  rentArrears: number;
+  leaseDocumentTitle: string | null;
+  status: LandlordRequestStatus;
+  revision: number;
+  landlordNotePreset: LandlordResponseNotePresetId;
+  requestedAt: string;
+  respondedAt: string | null;
+  updatedAt: string;
+};
+
+export type ShareLandlordRequestOutcome =
+  | {
+      ok: true;
+      account: SandboxAccount;
+      session: { sessionId: string; createdAt: string; expiresAt: number };
+      request: LandlordVerificationRequest;
+    }
+  | {
+      ok: false;
+      reason:
+        | "session"
+        | "role"
+        | "invalid-session"
+        | "conflict"
+        | "revision-conflict"
+        | "not-submitted"
+        | "invalid-landlord"
+        | "duplicate-request";
+    };
+
+export type ApplicantLandlordRequestReadOutcome =
+  | {
+      ok: true;
+      account: SandboxAccount;
+      session: { sessionId: string; createdAt: string; expiresAt: number };
+      request: LandlordVerificationRequest | null;
+    }
+  | {
+      ok: false;
+      reason: "session" | "role" | "forbidden";
+    };
+
+export type LandlordRequestListOutcome =
+  | {
+      ok: true;
+      account: SandboxAccount;
+      session: { sessionId: string; createdAt: string; expiresAt: number };
+      requests: LandlordVerificationRequest[];
+    }
+  | {
+      ok: false;
+      reason: "session" | "role";
+    };
+
+export type LandlordRequestDetailOutcome =
+  | {
+      ok: true;
+      account: SandboxAccount;
+      session: { sessionId: string; createdAt: string; expiresAt: number };
+      request: LandlordVerificationRequest;
+    }
+  | {
+      ok: false;
+      reason: "session" | "role" | "forbidden";
+    };
+
+export type LandlordRequestResponseOutcome =
+  | {
+      ok: true;
+      account: SandboxAccount;
+      session: { sessionId: string; createdAt: string; expiresAt: number };
+      request: LandlordVerificationRequest;
+    }
+  | {
+      ok: false;
+      reason:
+        | "session"
+        | "role"
+        | "invalid-session"
+        | "conflict"
+        | "forbidden"
+        | "revision-conflict"
+        | "invalid-input";
+    };
+
 function isSupportedDraftAgency(value: unknown): value is Agency {
   return isAgency(value) && Boolean(getProgramById(value)?.draftSupported);
 }
@@ -352,6 +453,29 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       FOREIGN KEY (account_id) REFERENCES sandbox_accounts (id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS landlord_verification_requests (
+      id TEXT PRIMARY KEY,
+      applicant_account_id TEXT NOT NULL,
+      landlord_account_id TEXT NOT NULL,
+      draft_id TEXT NOT NULL,
+      agency TEXT NOT NULL,
+      confirmation_code TEXT NOT NULL,
+      property_preset TEXT NOT NULL,
+      applicant_preset TEXT,
+      months INTEGER NOT NULL,
+      rent_arrears INTEGER NOT NULL,
+      lease_document_title TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      revision INTEGER NOT NULL DEFAULT 1,
+      landlord_note TEXT NOT NULL DEFAULT 'none',
+      requested_at TEXT NOT NULL,
+      responded_at TEXT,
+      updated_at TEXT NOT NULL,
+      UNIQUE (applicant_account_id, draft_id),
+      FOREIGN KEY (applicant_account_id) REFERENCES sandbox_accounts (id) ON DELETE CASCADE,
+      FOREIGN KEY (landlord_account_id) REFERENCES sandbox_accounts (id) ON DELETE CASCADE,
+      FOREIGN KEY (draft_id) REFERENCES account_application_drafts (id) ON DELETE CASCADE
     );
   `);
 
@@ -2049,6 +2173,549 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     };
   }
 
+  function mapLandlordRequestRow(row: {
+    id: string;
+    applicant_account_id: string;
+    landlord_account_id: string;
+    draft_id: string;
+    agency: string;
+    confirmation_code: string;
+    property_preset: string;
+    applicant_preset: string | null;
+    months: number;
+    rent_arrears: number;
+    lease_document_title: string | null;
+    status: string;
+    revision: number;
+    landlord_note: string;
+    requested_at: string;
+    responded_at: string | null;
+    updated_at: string;
+  }): LandlordVerificationRequest | null {
+    if (!isSupportedDraftAgency(row.agency)) return null;
+    const status: LandlordRequestStatus =
+      row.status === "confirmed" || row.status === "discrepancy" ? row.status : "pending";
+    const landlordNotePreset = isLandlordResponseNotePreset(row.landlord_note)
+      ? row.landlord_note
+      : "none";
+    return {
+      id: row.id,
+      applicantAccountId: row.applicant_account_id,
+      landlordAccountId: row.landlord_account_id,
+      draftId: row.draft_id,
+      agency: row.agency,
+      confirmationCode: row.confirmation_code,
+      propertyPreset: row.property_preset as LandlordPreset,
+      applicantPreset: (row.applicant_preset as ApplicantPreset | null) ?? null,
+      months: row.months,
+      rentArrears: row.rent_arrears,
+      leaseDocumentTitle: row.lease_document_title ?? null,
+      status,
+      revision: row.revision,
+      landlordNotePreset,
+      requestedAt: row.requested_at,
+      respondedAt: row.responded_at ?? null,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  function shareDraftWithLandlord(
+    token: unknown,
+    expectedSessionId: unknown,
+    input: {
+      expectedDraftId: unknown;
+      expectedAgency: unknown;
+      landlordAccountId: unknown;
+    }
+  ): ShareLandlordRequestOutcome {
+    const trimmedLandlordId =
+      typeof input.landlordAccountId === "string" ? input.landlordAccountId.trim() : "";
+    let resolved: ResolvedAccountSession | undefined;
+    let createdRequest: LandlordVerificationRequest | undefined;
+
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const now = nowSeconds();
+      const guard = checkApplicantDraftGuard(token, expectedSessionId, now);
+      if (!guard.ok) {
+        db.exec("ROLLBACK");
+        return guard;
+      }
+      resolved = guard.resolved;
+
+      const current = readAccountDraftRow(resolved.account.id);
+      if (
+        !current ||
+        !isUuid(input.expectedDraftId) ||
+        !isSupportedDraftAgency(input.expectedAgency) ||
+        current.id !== input.expectedDraftId ||
+        current.agency !== input.expectedAgency
+      ) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "revision-conflict" };
+      }
+
+      const policy = agencies[current.agency];
+      if (
+        current.status !== "submitted" ||
+        !current.confirmationCode ||
+        current.months === null ||
+        current.months < 1 ||
+        current.months > policy.maxMonths ||
+        current.rentArrears === null ||
+        current.rentArrears <= 0 ||
+        !current.landlordPreset
+      ) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "not-submitted" };
+      }
+
+      const existing = db
+        .prepare(
+          `
+          SELECT id
+          FROM landlord_verification_requests
+          WHERE applicant_account_id = ? AND draft_id = ?
+        `
+        )
+        .get(resolved.account.id, current.id) as { id: string } | undefined;
+      if (existing) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "duplicate-request" };
+      }
+
+      if (!trimmedLandlordId || trimmedLandlordId === resolved.account.id) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "invalid-landlord" };
+      }
+
+      const targetLandlord = db
+        .prepare("SELECT id, role FROM sandbox_accounts WHERE id = ?")
+        .get(trimmedLandlordId) as { id: string; role: string } | undefined;
+      if (!targetLandlord || targetLandlord.role !== "landlord") {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "invalid-landlord" };
+      }
+
+      const leaseSnapshot = (current.submittedDocuments ?? []).find((entry) =>
+        entry.id.endsWith("-sample-lease")
+      );
+      const leaseDocumentTitle = leaseSnapshot && !leaseSnapshot.unrecoverable ? leaseSnapshot.title : null;
+
+      const requestId = randomUUID();
+      const nowIso = new Date(now * 1000).toISOString();
+      db.prepare(
+        `
+        INSERT INTO landlord_verification_requests (
+          id, applicant_account_id, landlord_account_id, draft_id, agency,
+          confirmation_code, property_preset, applicant_preset, months, rent_arrears,
+          lease_document_title, status, revision, landlord_note,
+          requested_at, responded_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 1, 'none', ?, NULL, ?)
+      `
+      ).run(
+        requestId,
+        resolved.account.id,
+        targetLandlord.id,
+        current.id,
+        current.agency,
+        current.confirmationCode,
+        current.landlordPreset,
+        current.applicantPreset,
+        current.months,
+        current.rentArrears,
+        leaseDocumentTitle,
+        nowIso,
+        nowIso
+      );
+
+      db.exec("COMMIT");
+      createdRequest = {
+        id: requestId,
+        applicantAccountId: resolved.account.id,
+        landlordAccountId: targetLandlord.id,
+        draftId: current.id,
+        agency: current.agency,
+        confirmationCode: current.confirmationCode,
+        propertyPreset: current.landlordPreset,
+        applicantPreset: current.applicantPreset,
+        months: current.months,
+        rentArrears: current.rentArrears,
+        leaseDocumentTitle,
+        status: "pending",
+        revision: 1,
+        landlordNotePreset: "none",
+        requestedAt: nowIso,
+        respondedAt: null,
+        updatedAt: nowIso,
+      };
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+
+    return {
+      ok: true,
+      account: resolved.account,
+      session: resolved.session,
+      request: createdRequest,
+    };
+  }
+
+  function getApplicantLandlordRequest(
+    token: unknown,
+    requestedDraftId?: unknown
+  ): ApplicantLandlordRequestReadOutcome {
+    const resolved = resolveSession(token);
+    if (!resolved) return { ok: false, reason: "session" };
+    if (resolved.account.role !== "applicant") return { ok: false, reason: "role" };
+
+    const currentDraft = readAccountDraftRow(resolved.account.id);
+    if (requestedDraftId !== undefined) {
+      if (!isUuid(requestedDraftId) || !currentDraft || currentDraft.id !== requestedDraftId) {
+        return { ok: false, reason: "forbidden" };
+      }
+    }
+
+    const row = currentDraft
+      ? (db
+          .prepare(
+            `
+            SELECT
+              id, applicant_account_id, landlord_account_id, draft_id, agency,
+              confirmation_code, property_preset, applicant_preset, months, rent_arrears,
+              lease_document_title, status, revision, landlord_note,
+              requested_at, responded_at, updated_at
+            FROM landlord_verification_requests
+            WHERE applicant_account_id = ? AND draft_id = ?
+          `
+          )
+          .get(resolved.account.id, currentDraft.id) as
+          | {
+              id: string;
+              applicant_account_id: string;
+              landlord_account_id: string;
+              draft_id: string;
+              agency: string;
+              confirmation_code: string;
+              property_preset: string;
+              applicant_preset: string | null;
+              months: number;
+              rent_arrears: number;
+              lease_document_title: string | null;
+              status: string;
+              revision: number;
+              landlord_note: string;
+              requested_at: string;
+              responded_at: string | null;
+              updated_at: string;
+            }
+          | undefined)
+      : undefined;
+
+    const mapped = row ? mapLandlordRequestRow(row) : null;
+    return {
+      ok: true,
+      account: resolved.account,
+      session: resolved.session,
+      request: mapped,
+    };
+  }
+
+  function listLandlordVerificationRequests(token: unknown): LandlordRequestListOutcome {
+    const resolved = resolveSession(token);
+    if (!resolved) return { ok: false, reason: "session" };
+    if (resolved.account.role !== "landlord") return { ok: false, reason: "role" };
+
+    const rows = db
+      .prepare(
+        `
+        SELECT
+          id, applicant_account_id, landlord_account_id, draft_id, agency,
+          confirmation_code, property_preset, applicant_preset, months, rent_arrears,
+          lease_document_title, status, revision, landlord_note,
+          requested_at, responded_at, updated_at
+        FROM landlord_verification_requests
+        WHERE landlord_account_id = ?
+        ORDER BY requested_at DESC, id ASC
+      `
+      )
+      .all(resolved.account.id) as Array<{
+      id: string;
+      applicant_account_id: string;
+      landlord_account_id: string;
+      draft_id: string;
+      agency: string;
+      confirmation_code: string;
+      property_preset: string;
+      applicant_preset: string | null;
+      months: number;
+      rent_arrears: number;
+      lease_document_title: string | null;
+      status: string;
+      revision: number;
+      landlord_note: string;
+      requested_at: string;
+      responded_at: string | null;
+      updated_at: string;
+    }>;
+
+    const requests = rows
+      .map((row) => mapLandlordRequestRow(row))
+      .filter((item): item is LandlordVerificationRequest => Boolean(item));
+
+    return {
+      ok: true,
+      account: resolved.account,
+      session: resolved.session,
+      requests,
+    };
+  }
+
+  function getLandlordVerificationRequest(
+    token: unknown,
+    requestId: unknown
+  ): LandlordRequestDetailOutcome {
+    const resolved = resolveSession(token);
+    if (!resolved) return { ok: false, reason: "session" };
+    if (resolved.account.role !== "landlord") return { ok: false, reason: "role" };
+    if (!isUuid(requestId)) return { ok: false, reason: "forbidden" };
+
+    const row = db
+      .prepare(
+        `
+        SELECT
+          id, applicant_account_id, landlord_account_id, draft_id, agency,
+          confirmation_code, property_preset, applicant_preset, months, rent_arrears,
+          lease_document_title, status, revision, landlord_note,
+          requested_at, responded_at, updated_at
+        FROM landlord_verification_requests
+        WHERE id = ? AND landlord_account_id = ?
+      `
+      )
+      .get(requestId, resolved.account.id) as
+      | {
+          id: string;
+          applicant_account_id: string;
+          landlord_account_id: string;
+          draft_id: string;
+          agency: string;
+          confirmation_code: string;
+          property_preset: string;
+          applicant_preset: string | null;
+          months: number;
+          rent_arrears: number;
+          lease_document_title: string | null;
+          status: string;
+          revision: number;
+          landlord_note: string;
+          requested_at: string;
+          responded_at: string | null;
+          updated_at: string;
+        }
+      | undefined;
+
+    const mapped = row ? mapLandlordRequestRow(row) : null;
+    if (!mapped) return { ok: false, reason: "forbidden" };
+
+    return {
+      ok: true,
+      account: resolved.account,
+      session: resolved.session,
+      request: mapped,
+    };
+  }
+
+  function respondToLandlordRequest(
+    token: unknown,
+    expectedSessionId: unknown,
+    input: {
+      expectedRequestId: unknown;
+      expectedApplicantId: unknown;
+      expectedDraftId: unknown;
+      expectedAgency: unknown;
+      expectedRevision: unknown;
+      decision: unknown;
+      notePreset?: unknown;
+    }
+  ): LandlordRequestResponseOutcome {
+    const expectedRevision = parseProfileRevision(input.expectedRevision);
+    const decision = isLandlordRequestDecision(input.decision) ? input.decision : undefined;
+    const rawNote = input.notePreset === undefined || input.notePreset === "" ? "none" : input.notePreset;
+    const notePreset = isLandlordResponseNotePreset(rawNote) ? rawNote : undefined;
+
+    let resolved: ResolvedAccountSession | undefined;
+    let updatedRequest: LandlordVerificationRequest | undefined;
+
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const now = nowSeconds();
+      resolved = resolveSession(token, now);
+      if (!resolved) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "session" };
+      }
+      if (resolved.account.role !== "landlord") {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "role" };
+      }
+      if (!isSessionUuid(expectedSessionId)) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "invalid-session" };
+      }
+      if (expectedSessionId !== resolved.session.sessionId) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "conflict" };
+      }
+
+      if (!isUuid(input.expectedRequestId)) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "forbidden" };
+      }
+
+      const raw = db
+        .prepare(
+          `
+          SELECT
+            id, applicant_account_id, landlord_account_id, draft_id, agency,
+            confirmation_code, property_preset, applicant_preset, months, rent_arrears,
+            lease_document_title, status, revision, landlord_note,
+            requested_at, responded_at, updated_at
+          FROM landlord_verification_requests
+          WHERE id = ? AND landlord_account_id = ?
+        `
+        )
+        .get(input.expectedRequestId, resolved.account.id) as
+        | {
+            id: string;
+            applicant_account_id: string;
+            landlord_account_id: string;
+            draft_id: string;
+            agency: string;
+            confirmation_code: string;
+            property_preset: string;
+            applicant_preset: string | null;
+            months: number;
+            rent_arrears: number;
+            lease_document_title: string | null;
+            status: string;
+            revision: number;
+            landlord_note: string;
+            requested_at: string;
+            responded_at: string | null;
+            updated_at: string;
+          }
+        | undefined;
+
+      const current = raw ? mapLandlordRequestRow(raw) : null;
+      if (!current) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "forbidden" };
+      }
+
+      if (
+        !isSupportedDraftAgency(input.expectedAgency) ||
+        !isUuid(input.expectedDraftId) ||
+        typeof input.expectedApplicantId !== "string" ||
+        current.applicantAccountId !== input.expectedApplicantId ||
+        current.draftId !== input.expectedDraftId ||
+        current.agency !== input.expectedAgency
+      ) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "revision-conflict" };
+      }
+
+      const linkedDraft = db
+        .prepare(
+          `
+          SELECT status
+          FROM account_application_drafts
+          WHERE account_id = ? AND id = ? AND agency = ? AND status = 'submitted'
+        `
+        )
+        .get(current.applicantAccountId, current.draftId, current.agency) as
+        | { status: string }
+        | undefined;
+      if (!linkedDraft) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "revision-conflict" };
+      }
+
+      if (expectedRevision === undefined || expectedRevision < 1 || current.revision !== expectedRevision) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "revision-conflict" };
+      }
+
+      if (
+        !decision ||
+        !notePreset ||
+        !isCompatibleLandlordDecisionNote(decision, notePreset)
+      ) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "invalid-input" };
+      }
+
+      const nextRevision = current.revision + 1;
+      const nowIso = new Date(now * 1000).toISOString();
+      const updated = db
+        .prepare(
+          `
+          UPDATE landlord_verification_requests
+          SET
+            status = ?,
+            revision = ?,
+            landlord_note = ?,
+            responded_at = ?,
+            updated_at = ?
+          WHERE id = ?
+            AND landlord_account_id = ?
+            AND applicant_account_id = ?
+            AND draft_id = ?
+            AND agency = ?
+            AND revision = ?
+        `
+        )
+        .run(
+          decision,
+          nextRevision,
+          notePreset,
+          nowIso,
+          nowIso,
+          current.id,
+          resolved.account.id,
+          current.applicantAccountId,
+          current.draftId,
+          current.agency,
+          current.revision
+        );
+
+      if (updated.changes !== 1) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "revision-conflict" };
+      }
+
+      db.exec("COMMIT");
+      updatedRequest = {
+        ...current,
+        status: decision,
+        revision: nextRevision,
+        landlordNotePreset: notePreset,
+        respondedAt: nowIso,
+        updatedAt: nowIso,
+      };
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+
+    return {
+      ok: true,
+      account: resolved.account,
+      session: resolved.session,
+      request: updatedRequest,
+    };
+  }
+
   return {
     close: () => db.close(),
     enroll,
@@ -2076,6 +2743,11 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     removeApplicantAccountDocument,
     submitApplicantAccountDraft,
     getApplicantAccountReceipt,
+    shareDraftWithLandlord,
+    getApplicantLandlordRequest,
+    listLandlordVerificationRequests,
+    getLandlordVerificationRequest,
+    respondToLandlordRequest,
     getDocumentMigrationReport: (): DocumentSnapshotMigrationReport => ({
       ...documentMigrationReport,
       unrecoverableEntries: [...documentMigrationReport.unrecoverableEntries],

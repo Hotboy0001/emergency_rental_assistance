@@ -551,3 +551,55 @@ export function resolveDisplaySampleDocuments(
   }
   return buildSubmittedDocumentSnapshot(draft.agency, draft.attachedDocuments, catalog);
 }
+
+export const landlordRequestStatuses = ["pending", "confirmed", "discrepancy"] as const;
+export type LandlordRequestStatus = (typeof landlordRequestStatuses)[number];
+export type LandlordRequestDecision = "confirmed" | "discrepancy";
+
+export function isLandlordRequestDecision(value: unknown): value is LandlordRequestDecision {
+  return value === "confirmed" || value === "discrepancy";
+}
+
+export const landlordResponseNotePresets = {
+  none: {
+    label: "No additional synthetic note",
+    allowedDecisions: ["confirmed", "discrepancy"] as readonly LandlordRequestDecision[],
+  },
+  "confirmed-ledger-match": {
+    label: "Past-due rent balance and unit lease details match landlord sample ledger",
+    allowedDecisions: ["confirmed"] as readonly LandlordRequestDecision[],
+  },
+  "discrepancy-arrears": {
+    label: "Flagged discrepancy: sample past-due rent balance differs from landlord ledger",
+    allowedDecisions: ["discrepancy"] as readonly LandlordRequestDecision[],
+  },
+  "discrepancy-lease": {
+    label: "Flagged discrepancy: sample lease duration or property preset needs clarification",
+    allowedDecisions: ["discrepancy"] as readonly LandlordRequestDecision[],
+  },
+} as const;
+
+export type LandlordResponseNotePresetId = keyof typeof landlordResponseNotePresets;
+
+export function isLandlordResponseNotePreset(value: unknown): value is LandlordResponseNotePresetId {
+  return typeof value === "string" && Object.hasOwn(landlordResponseNotePresets, value);
+}
+
+export function isCompatibleLandlordDecisionNote(
+  decision: LandlordRequestDecision,
+  notePreset: LandlordResponseNotePresetId
+): boolean {
+  return landlordResponseNotePresets[notePreset].allowedDecisions.includes(decision);
+}
+
+export function listCompatibleLandlordNoteOptions(decision: LandlordRequestDecision): Array<{
+  id: LandlordResponseNotePresetId;
+  label: string;
+}> {
+  return (Object.keys(landlordResponseNotePresets) as LandlordResponseNotePresetId[])
+    .filter((id) => isCompatibleLandlordDecisionNote(decision, id))
+    .map((id) => ({
+      id,
+      label: landlordResponseNotePresets[id].label,
+    }));
+}

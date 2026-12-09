@@ -9,7 +9,9 @@ import {
   calculateApplicantProfileProgress,
   isAccountPreset,
   isAuthProvider,
+  isCompatibleLandlordDecisionNote,
   isReturnKeyFormat,
+  listCompatibleLandlordNoteOptions,
   normalizeReturnKey,
   resolveDisplaySampleDocuments,
   sampleDraftDocumentCatalog,
@@ -2479,6 +2481,472 @@ describe("sandbox account onboarding, verification, and sessions", () => {
         },
       });
     } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("shares submitted applications with one linked landlord, enforces session/role/account/programme/revision bounds, prevents duplicate requests & stale decisions, and keeps receipts immutable", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-acct-landlord-req-"));
+    let currentTime = 1_700_000_000;
+    const store = openAccountStore(join(dir, "accounts.sqlite"), {
+      nowSeconds: () => currentTime,
+    });
+    const anonDrafts = openDraftStore(join(dir, "anon-drafts.sqlite"));
+
+    try {
+      const avery = store.enroll("avery-morgan", "google");
+      const jordan = store.enroll("jordan-lee", "login-gov");
+      const landlord1 = store.enroll("taylor-chen", "email-password");
+      const landlord2 = store.enroll("taylor-chen", "microsoft");
+
+      // Start & save an unsubmitted draft first -> cannot share before submission
+      const started = store.startApplicantAccountDraft(
+        avery.token,
+        avery.session.sessionId,
+        "cedar"
+      );
+      if (!started.ok || !started.draft) throw new Error("Expected started draft");
+      const draftId = started.draft.id;
+
+      expect(
+        store.attachApplicantAccountDocument(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+          documentId: "cedar-sample-lease",
+        })
+      ).toMatchObject({ ok: true, draft: { revision: 2 } });
+
+      // Attach income notice too to verify it is NOT exposed in landlord verification requests
+      expect(
+        store.attachApplicantAccountDocument(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 2,
+          documentId: "cedar-sample-income",
+        })
+      ).toMatchObject({ ok: true, draft: { revision: 3 } });
+
+      expect(
+        store.saveApplicantAccountDraft(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 3,
+          months: "3",
+          reason: "lost-income",
+          householdSize: "2",
+          incomeBand: "under-2000",
+          rentArrears: "2400",
+          applicantPreset: "avery-morgan",
+          landlordPreset: "cedar-commons",
+        })
+      ).toMatchObject({ ok: true, draft: { revision: 4 } });
+
+      expect(
+        store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          landlordAccountId: landlord1.account.id,
+        })
+      ).toEqual({ ok: false, reason: "not-submitted" });
+
+      // Submit draft cleanly (revision 5)
+      currentTime += 20;
+      const submitted = store.submitApplicantAccountDraft(avery.token, avery.session.sessionId, {
+        expectedDraftId: draftId,
+        expectedAgency: "cedar",
+        expectedRevision: 4,
+        declaration: true,
+      });
+      if (!submitted.ok) throw new Error("Expected submission");
+      const confirmationCode = submitted.draft.confirmationCode;
+      const submittedAt = submitted.draft.submittedAt;
+
+      // Reject wrong role, stale sessionId, wrong programme scope, and non-landlord targets
+      expect(
+        store.shareDraftWithLandlord(landlord1.token, landlord1.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          landlordAccountId: landlord1.account.id,
+        })
+      ).toEqual({ ok: false, reason: "role" });
+      expect(
+        store.shareDraftWithLandlord(avery.token, jordan.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          landlordAccountId: landlord1.account.id,
+        })
+      ).toEqual({ ok: false, reason: "conflict" });
+      expect(
+        store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "harbor",
+          landlordAccountId: landlord1.account.id,
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+      expect(
+        store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          landlordAccountId: jordan.account.id,
+        })
+      ).toEqual({ ok: false, reason: "invalid-landlord" });
+      expect(
+        store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          landlordAccountId: "nonexistent-landlord-id",
+        })
+      ).toEqual({ ok: false, reason: "invalid-landlord" });
+
+      // Share cleanly with landlord1 -> lease & arrears only, income fields excluded
+      currentTime += 20;
+      const shared = store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
+        expectedDraftId: draftId,
+        expectedAgency: "cedar",
+        landlordAccountId: landlord1.account.id,
+      });
+      expect(shared).toMatchObject({
+        ok: true,
+        request: {
+          applicantAccountId: avery.account.id,
+          landlordAccountId: landlord1.account.id,
+          draftId,
+          agency: "cedar",
+          confirmationCode,
+          propertyPreset: "cedar-commons",
+          applicantPreset: "avery-morgan",
+          months: 3,
+          rentArrears: 2400,
+          leaseDocumentTitle: "Sample Lease Agreement — Cedar Commons Unit 2A",
+          status: "pending",
+          revision: 1,
+          landlordNotePreset: "none",
+          respondedAt: null,
+        },
+      });
+      if (!shared.ok) throw new Error("Expected created landlord request");
+      const reqId = shared.request.id;
+      expect("incomeBand" in shared.request).toBe(false);
+      expect("householdSize" in shared.request).toBe(false);
+      expect("reason" in shared.request).toBe(false);
+      expect(JSON.stringify(shared.request)).not.toContain("cedar-sample-income");
+
+      // Prevent duplicate requests (both same landlord and a second landlord)
+      expect(
+        store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          landlordAccountId: landlord1.account.id,
+        })
+      ).toEqual({ ok: false, reason: "duplicate-request" });
+      expect(
+        store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          landlordAccountId: landlord2.account.id,
+        })
+      ).toEqual({ ok: false, reason: "duplicate-request" });
+
+      // Isolation: landlord1 sees it, landlord2 and applicants do not
+      expect(store.listLandlordVerificationRequests(landlord1.token)).toMatchObject({
+        ok: true,
+        requests: [{ id: reqId, status: "pending", revision: 1 }],
+      });
+      expect(store.listLandlordVerificationRequests(landlord2.token)).toMatchObject({
+        ok: true,
+        requests: [],
+      });
+      expect(store.getLandlordVerificationRequest(landlord2.token, reqId)).toEqual({
+        ok: false,
+        reason: "forbidden",
+      });
+      expect(store.listLandlordVerificationRequests(avery.token)).toEqual({
+        ok: false,
+        reason: "role",
+      });
+      expect(store.getApplicantLandlordRequest(jordan.token, draftId)).toEqual({
+        ok: false,
+        reason: "forbidden",
+      });
+      expect(store.getApplicantLandlordRequest(jordan.token)).toMatchObject({
+        ok: true,
+        request: null,
+      });
+
+      // Enforce linked landlord, role, session, programme, and input checks on response
+      expect(
+        store.respondToLandlordRequest(landlord2.token, landlord2.session.sessionId, {
+          expectedRequestId: reqId,
+          expectedApplicantId: avery.account.id,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+          decision: "confirmed",
+          notePreset: "confirmed-ledger-match",
+        })
+      ).toEqual({ ok: false, reason: "forbidden" });
+      expect(
+        store.respondToLandlordRequest(avery.token, avery.session.sessionId, {
+          expectedRequestId: reqId,
+          expectedApplicantId: avery.account.id,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+          decision: "confirmed",
+        })
+      ).toEqual({ ok: false, reason: "role" });
+      expect(
+        store.respondToLandlordRequest(landlord1.token, landlord2.session.sessionId, {
+          expectedRequestId: reqId,
+          expectedApplicantId: avery.account.id,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+          decision: "confirmed",
+        })
+      ).toEqual({ ok: false, reason: "conflict" });
+      expect(
+        store.respondToLandlordRequest(landlord1.token, landlord1.session.sessionId, {
+          expectedRequestId: reqId,
+          expectedApplicantId: avery.account.id,
+          expectedDraftId: draftId,
+          expectedAgency: "harbor",
+          expectedRevision: 1,
+          decision: "confirmed",
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+      expect(
+        store.respondToLandlordRequest(landlord1.token, landlord1.session.sessionId, {
+          expectedRequestId: reqId,
+          expectedApplicantId: avery.account.id,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+          decision: "approved",
+          notePreset: "confirmed-ledger-match",
+        })
+      ).toEqual({ ok: false, reason: "invalid-input" });
+
+      // Compatibility helpers & server transaction reject both mismatch directions while preserving pending v1
+      expect(isCompatibleLandlordDecisionNote("confirmed", "none")).toBe(true);
+      expect(isCompatibleLandlordDecisionNote("discrepancy", "none")).toBe(true);
+      expect(isCompatibleLandlordDecisionNote("confirmed", "confirmed-ledger-match")).toBe(true);
+      expect(isCompatibleLandlordDecisionNote("confirmed", "discrepancy-arrears")).toBe(false);
+      expect(isCompatibleLandlordDecisionNote("discrepancy", "confirmed-ledger-match")).toBe(false);
+      expect(listCompatibleLandlordNoteOptions("confirmed").map((o) => o.id)).toEqual([
+        "none",
+        "confirmed-ledger-match",
+      ]);
+      expect(listCompatibleLandlordNoteOptions("discrepancy").map((o) => o.id)).toEqual([
+        "none",
+        "discrepancy-arrears",
+        "discrepancy-lease",
+      ]);
+
+      expect(
+        store.respondToLandlordRequest(landlord1.token, landlord1.session.sessionId, {
+          expectedRequestId: reqId,
+          expectedApplicantId: avery.account.id,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+          decision: "confirmed",
+          notePreset: "discrepancy-arrears",
+        })
+      ).toEqual({ ok: false, reason: "invalid-input" });
+      expect(
+        store.respondToLandlordRequest(landlord1.token, landlord1.session.sessionId, {
+          expectedRequestId: reqId,
+          expectedApplicantId: avery.account.id,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+          decision: "confirmed",
+          notePreset: "discrepancy-lease",
+        })
+      ).toEqual({ ok: false, reason: "invalid-input" });
+      expect(
+        store.respondToLandlordRequest(landlord1.token, landlord1.session.sessionId, {
+          expectedRequestId: reqId,
+          expectedApplicantId: avery.account.id,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+          decision: "discrepancy",
+          notePreset: "confirmed-ledger-match",
+        })
+      ).toEqual({ ok: false, reason: "invalid-input" });
+      expect(store.getLandlordVerificationRequest(landlord1.token, reqId)).toMatchObject({
+        ok: true,
+        request: { status: "pending", revision: 1, landlordNotePreset: "none", respondedAt: null },
+      });
+
+      // Landlord1 confirms details at revision 1 -> revision 2
+      currentTime += 30;
+      const confirmed = store.respondToLandlordRequest(
+        landlord1.token,
+        landlord1.session.sessionId,
+        {
+          expectedRequestId: reqId,
+          expectedApplicantId: avery.account.id,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+          decision: "confirmed",
+          notePreset: "confirmed-ledger-match",
+        }
+      );
+      expect(confirmed).toMatchObject({
+        ok: true,
+        request: {
+          id: reqId,
+          status: "confirmed",
+          revision: 2,
+          landlordNotePreset: "confirmed-ledger-match",
+        },
+      });
+
+      // Mismatched discrepancy decision reusing old confirmed note is rejected & leaves v2 intact
+      expect(
+        store.respondToLandlordRequest(landlord1.token, landlord1.session.sessionId, {
+          expectedRequestId: reqId,
+          expectedApplicantId: avery.account.id,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 2,
+          decision: "discrepancy",
+          notePreset: "confirmed-ledger-match",
+        })
+      ).toEqual({ ok: false, reason: "invalid-input" });
+      expect(store.getLandlordVerificationRequest(landlord1.token, reqId)).toMatchObject({
+        ok: true,
+        request: { status: "confirmed", revision: 2, landlordNotePreset: "confirmed-ledger-match" },
+      });
+
+      // Stale response with expectedRevision: 1 cannot overwrite newer confirmed decision
+      currentTime += 10;
+      expect(
+        store.respondToLandlordRequest(landlord1.token, landlord1.session.sessionId, {
+          expectedRequestId: reqId,
+          expectedApplicantId: avery.account.id,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+          decision: "discrepancy",
+          notePreset: "discrepancy-arrears",
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+      expect(store.getLandlordVerificationRequest(landlord1.token, reqId)).toMatchObject({
+        ok: true,
+        request: {
+          status: "confirmed",
+          revision: 2,
+          landlordNotePreset: "confirmed-ledger-match",
+        },
+      });
+
+      // Switching decision with "none" ("No additional synthetic note") works cleanly (v2 -> v3 -> v4)
+      currentTime += 10;
+      expect(
+        store.respondToLandlordRequest(landlord1.token, landlord1.session.sessionId, {
+          expectedRequestId: reqId,
+          expectedApplicantId: avery.account.id,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 2,
+          decision: "discrepancy",
+          notePreset: "none",
+        })
+      ).toMatchObject({
+        ok: true,
+        request: { status: "discrepancy", revision: 3, landlordNotePreset: "none" },
+      });
+      expect(
+        store.respondToLandlordRequest(landlord1.token, landlord1.session.sessionId, {
+          expectedRequestId: reqId,
+          expectedApplicantId: avery.account.id,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 3,
+          decision: "confirmed",
+          notePreset: "none",
+        })
+      ).toMatchObject({
+        ok: true,
+        request: { status: "confirmed", revision: 4, landlordNotePreset: "none" },
+      });
+
+      // Updating with matching revision 4 -> discrepancy + compatible note at revision 5
+      currentTime += 15;
+      const flagged = store.respondToLandlordRequest(
+        landlord1.token,
+        landlord1.session.sessionId,
+        {
+          expectedRequestId: reqId,
+          expectedApplicantId: avery.account.id,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 4,
+          decision: "discrepancy",
+          notePreset: "discrepancy-arrears",
+        }
+      );
+      expect(flagged).toMatchObject({
+        ok: true,
+        request: {
+          id: reqId,
+          status: "discrepancy",
+          revision: 5,
+          landlordNotePreset: "discrepancy-arrears",
+        },
+      });
+
+      // Applicant sees response status cleanly, while receipt remains immutable
+      expect(store.getApplicantLandlordRequest(avery.token, draftId)).toMatchObject({
+        ok: true,
+        request: {
+          id: reqId,
+          landlordAccountId: landlord1.account.id,
+          status: "discrepancy",
+          revision: 5,
+          landlordNotePreset: "discrepancy-arrears",
+        },
+      });
+      expect(store.getApplicantAccountReceipt(avery.token, draftId)).toMatchObject({
+        ok: true,
+        receipt: {
+          id: draftId,
+          revision: 5,
+          confirmationCode,
+          submittedAt,
+          months: 3,
+          rentArrears: 2400,
+          attachedDocuments: ["cedar-sample-lease", "cedar-sample-income"],
+        },
+      });
+
+      // Signed-out sessions denied on both applicant and landlord request checks
+      expect(store.signOut(landlord1.token, landlord1.session.sessionId)).toBe("signed-out");
+      expect(store.listLandlordVerificationRequests(landlord1.token)).toEqual({
+        ok: false,
+        reason: "session",
+      });
+      expect(store.getLandlordVerificationRequest(landlord1.token, reqId)).toEqual({
+        ok: false,
+        reason: "session",
+      });
+
+      // Anonymous drafts stay separate
+      const anonToken = anonDrafts.start("harbor");
+      expect(anonDrafts.read(anonToken)).toBeUndefined();
+      expect(store.listLandlordVerificationRequests(anonToken)).toEqual({
+        ok: false,
+        reason: "session",
+      });
+    } finally {
+      anonDrafts.close();
       store.close();
       rmSync(dir, { recursive: true, force: true });
     }

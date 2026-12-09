@@ -89,6 +89,12 @@ export async function ProtectedWorkspaceView({
     role === "applicant" ? accountStore().getApplicantProfile(token) : undefined;
   const applicantDraft =
     role === "applicant" ? accountStore().getApplicantAccountDraft(token) : undefined;
+  const applicantLandlordRequest =
+    role === "applicant" && applicantDraft?.ok && applicantDraft.draft?.status === "submitted"
+      ? accountStore().getApplicantLandlordRequest(token, applicantDraft.draft.id)
+      : undefined;
+  const landlordRequests =
+    role === "landlord" ? accountStore().listLandlordVerificationRequests(token) : undefined;
   const spec = workspaceSpecs[role];
   const preset = accountPresets[account.presetId];
   const noticeText = notice && Object.hasOwn(noticeMessages, notice) ? noticeMessages[notice] : "";
@@ -133,7 +139,7 @@ export async function ProtectedWorkspaceView({
           <div>
             <dt>Server-generated account ID</dt>
             <dd>
-              <code>{account.id}</code>
+              <code data-testid={`${role}-account-id`}>{account.id}</code>
             </dd>
           </div>
           <div>
@@ -227,6 +233,20 @@ export async function ProtectedWorkspaceView({
             after signing out. Anonymous drafts (<code>hb_draft_session</code>) stay separate at the
             public demo draft workspace.
           </p>
+          {applicantDraft.draft?.status === "submitted" && applicantLandlordRequest?.ok && (
+            <p className="field-hint">
+              <strong>Landlord request:</strong>{" "}
+              <span data-testid="workspace-landlord-request-status">
+                {applicantLandlordRequest.request
+                  ? applicantLandlordRequest.request.status === "confirmed"
+                    ? "Confirmed by landlord"
+                    : applicantLandlordRequest.request.status === "discrepancy"
+                      ? "Discrepancy flagged by landlord"
+                      : "Pending landlord review"
+                  : "Not shared with landlord"}
+              </span>
+            </p>
+          )}
           <div className="actions">
             {applicantDraft.draft?.status === "submitted" ? (
               <>
@@ -252,6 +272,29 @@ export async function ProtectedWorkspaceView({
                 )}
               </>
             )}
+          </div>
+        </section>
+      )}
+
+      {role === "landlord" && landlordRequests?.ok && (
+        <section className="card stack" aria-labelledby="landlord-requests-card-heading">
+          <div className="split">
+            <h2 id="landlord-requests-card-heading">Landlord verification requests</h2>
+            <span
+              className={`badge ${landlordRequests.requests.length > 0 ? "status-open" : "status-limited"}`}
+              data-testid="workspace-landlord-request-count"
+            >
+              {landlordRequests.requests.length} linked request(s)
+            </span>
+          </div>
+          <p className="field-hint">
+            Review sample lease and arrears details explicitly shared with your sandbox landlord
+            account (<code>{account.id}</code>). Only requests addressed to your account appear here.
+          </p>
+          <div className="actions">
+            <Link className="button" href="/workspace/landlord/requests">
+              Open landlord verification requests
+            </Link>
           </div>
         </section>
       )}

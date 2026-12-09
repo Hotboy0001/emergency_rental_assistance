@@ -1,6 +1,6 @@
 # Roadmap
 
-Local checkpoints cover sandbox accounts, workspaces, applicant profiles, simulated identity verification, and application submission through Phase 5C. Phase 6 starts with protected sandbox landlord requests. See [Progress](PROGRESS.md) for validation and [Handover](HANDOVER.md) for the next assignment.
+Local checkpoints cover sandbox accounts, workspaces, applicant profiles, simulated identity verification, and application submission through Phase 5C. Phase 6A adds protected sandbox landlord requests. Phase 6B adds applicant-controlled withdrawal and resend. See [Progress](PROGRESS.md) for validation and [Handover](HANDOVER.md) for the next assignment.
 
 | Phase | Scope | Status |
 | --- | --- | --- |
@@ -11,7 +11,7 @@ Local checkpoints cover sandbox accounts, workspaces, applicant profiles, simula
 | 3 | Authentication and account onboarding | Phases 3A, 3B and 3C independently verified. Subsequent milestones pending |
 | 4 | Profile completion and simulated identity verification | Phases 4A and 4B independently verified. Hosted provider integration remains planned |
 | 5 | Complete rental assistance applications and supporting documents | Phases 5A–5C independently verified and checkpointed |
-| 6 | Landlord portal | Planned |
+| 6 | Landlord portal | Phase 6A independently verified and checkpointed. Phase 6B next |
 | 7 | Customer support operations | Planned |
 | 8 | Agency administration | Planned |
 | 9 | Multi-agency infrastructure | Planned |

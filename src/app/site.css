@@ -116,7 +116,7 @@ select,input[type="text"],input[type="number"]{background:white;color:var(--text
 .meta-list dd{margin:0;color:var(--muted);display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}
 .progress-panel,.review-box{background:#fafbfd;border:1px solid var(--border);border-radius:.4rem;padding:.9rem 1rem}
 .checkbox-field{display:flex;align-items:flex-start;gap:.6rem;font-weight:600;color:var(--navy);cursor:pointer}
-.checkbox-field input[type="checkbox"]{width:20px;height:20px;min-width:20px;margin-top:.15rem;accent-color:var(--blue)}
+.checkbox-field input[type="checkbox"],.checkbox-field input[type="radio"]{width:20px;height:20px;min-width:20px;margin-top:.15rem;accent-color:var(--blue)}
 .check-row{display:flex;align-items:flex-start;gap:.65rem;flex:1 1 260px}
 .icon-pass{color:var(--green);flex-shrink:0;margin-top:.2rem}
 .icon-fail{color:var(--red);flex-shrink:0;margin-top:.2rem}
