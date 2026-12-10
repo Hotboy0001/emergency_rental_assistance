@@ -21,6 +21,7 @@ const statusBadge: Record<LandlordRequestStatus, { label: string; className: str
   pending: { label: "Pending review", className: "status-limited" },
   confirmed: { label: "Confirmed", className: "status-open" },
   discrepancy: { label: "Discrepancy flagged", className: "status-closed" },
+  withdrawn: { label: "Withdrawn by applicant", className: "status-closed" },
 };
 
 const detailNoticeMessages: Record<string, { text: string; alert?: boolean }> = {

@@ -2480,3 +2480,283 @@ test("protected sandbox landlord requests share submitted lease and arrears deta
     await landlord2Context.close();
   }
 });
+
+test("protected sandbox landlord requests support pending withdrawal, deny previous landlord access, enforce first-write-wins races, and resend with a new request ID", async ({
+  browser,
+  page,
+}) => {
+  test.setTimeout(180_000);
+
+  // 1. Preserve anonymous draft separately
+  await page.goto("/applicant/new-application");
+  await page.getByLabel("Sample agency").selectOption("harbor");
+  await page.getByRole("button", { name: "Start a demo draft" }).click();
+  await page.getByLabel("Months of outstanding rent").selectOption("3");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible({ timeout: 15_000 });
+
+  const landlord1Context = await browser.newContext();
+  const landlord2Context = await browser.newContext();
+  try {
+    // 2. Enroll two independent sandbox landlord accounts
+    const landlord1Page = await landlord1Context.newPage();
+    await landlord1Page.goto("/sign-in");
+    await expect(landlord1Page.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+    await landlord1Page.getByRole("button", { name: "Continue past demo check" }).click();
+    await landlord1Page.getByLabel("Synthetic account preset").selectOption("taylor-chen");
+    await landlord1Page.getByRole("button", { name: "Email and password · Demo" }).click();
+    await landlord1Page.getByRole("button", { name: "Start fresh sample account" }).click();
+    await expect(landlord1Page).toHaveURL(/\/account/, { timeout: 15_000 });
+    await landlord1Page.getByRole("link", { name: "Open protected landlord workspace" }).click();
+    const landlord1Id =
+      (await landlord1Page.getByTestId("landlord-account-id").textContent())?.trim() ?? "";
+
+    const landlord2Page = await landlord2Context.newPage();
+    await landlord2Page.goto("/sign-in");
+    await expect(landlord2Page.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+    await landlord2Page.getByRole("button", { name: "Continue past demo check" }).click();
+    await landlord2Page.getByLabel("Synthetic account preset").selectOption("taylor-chen");
+    await landlord2Page.getByRole("button", { name: "Google · Demo" }).click();
+    await landlord2Page.getByRole("button", { name: "Start fresh sample account" }).click();
+    await expect(landlord2Page).toHaveURL(/\/account/, { timeout: 15_000 });
+    await landlord2Page.getByRole("link", { name: "Open protected landlord workspace" }).click();
+    const landlord2Id =
+      (await landlord2Page.getByTestId("landlord-account-id").textContent())?.trim() ?? "";
+    expect(landlord2Id).not.toBe(landlord1Id);
+
+    // 3. Enroll Avery, attach sample lease, submit draft, and share with Landlord 1 (req1)
+    await page.goto("/sign-in");
+    await expect(page.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+    await page.getByRole("button", { name: "Continue past demo check" }).click();
+    await page.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+    await page.getByRole("button", { name: "Google · Demo" }).click();
+    await page.getByRole("button", { name: "Start fresh sample account" }).click();
+    await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+
+    await page.goto("/workspace/applicant/draft");
+    await page.getByLabel("Supported fictional programme", { exact: true }).selectOption("cedar");
+    await page.getByRole("button", { name: "Start protected sample draft" }).click();
+    await expect(page).toHaveURL(/\/workspace\/applicant\/draft\?notice=started/, {
+      timeout: 15_000,
+    });
+    const draftId = (await page.getByTestId("account-draft-id").textContent())?.trim() ?? "";
+
+    await page.getByRole("button", { name: "Attach Sample Cedar Lease" }).click();
+    await expect(page.getByTestId("account-draft-revision")).toHaveText("v2", { timeout: 15_000 });
+
+    await page.getByLabel("Months of outstanding rent").selectOption("3");
+    await page.getByLabel("Reason for requesting help").selectOption("lost-income");
+    await page.getByLabel("Sample household size").selectOption("2");
+    await page.getByLabel("Synthetic monthly household income").selectOption("under-2000");
+    await page.getByLabel("Sample past-due rent balance (USD, 0–25,000)").fill("2400");
+    await page.getByLabel("Synthetic applicant profile preset").selectOption("avery-morgan");
+    await page.getByLabel("Synthetic landlord / property preset").selectOption("cedar-commons");
+    await page.getByRole("button", { name: "Save protected draft" }).click();
+    await expect(page).toHaveURL(/\/workspace\/applicant\/draft\?notice=saved/, { timeout: 15_000 });
+
+    await page.getByRole("link", { name: "Review & simulated submit" }).click();
+    await page
+      .getByLabel(
+        "I understand this is a synthetic prototype draft and not a real assistance application."
+      )
+      .check();
+    await page.getByRole("button", { name: "Submit sample application (Demo)" }).click();
+    await expect(page).toHaveURL(
+      new RegExp(`/workspace/applicant/draft/receipt\\?id=${draftId}&notice=submitted`),
+      { timeout: 15_000 }
+    );
+    const confirmationCode =
+      (await page.getByTestId("account-receipt-code").textContent())?.trim() ?? "";
+
+    // Capture the original initial share form (empty history) before sharing req1
+    const staleInitialShareTab = await page.context().newPage();
+    await staleInitialShareTab.goto(`/workspace/applicant/draft/receipt?id=${draftId}`);
+    await expect(
+      staleInitialShareTab.getByRole("button", { name: "Share with sandbox landlord" })
+    ).toBeVisible();
+
+    await page.getByLabel("Target sandbox landlord account ID").fill(landlord1Id);
+    await page.getByRole("button", { name: "Share with sandbox landlord" }).click();
+    await expect(page).toHaveURL(/notice=shared/, { timeout: 15_000 });
+    const req1Id =
+      (await page.getByTestId("applicant-landlord-request-id").textContent())?.trim() ?? "";
+    expect(req1Id).toMatch(/^[0-9a-f-]{36}$/i);
+
+    // Capture Landlord 1's detail page while pending to test withdrawal-wins race order
+    const staleLandlord1Tab = await landlord1Context.newPage();
+    await staleLandlord1Tab.goto(`/workspace/landlord/requests/${req1Id}`);
+    await expect(staleLandlord1Tab.getByTestId("landlord-detail-status")).toHaveText("Pending review");
+
+    // 4. Order 1: Applicant withdraws first -> history preserved, Landlord 1 denied, late response fails
+    await page.getByRole("button", { name: "Withdraw pending request" }).click();
+    await expect(page).toHaveURL(/notice=withdrawn/, { timeout: 15_000 });
+    await expect(page.getByTestId("applicant-landlord-history-count")).toHaveText("1 request(s)");
+    await expect(page.getByTestId(`applicant-history-status-${req1Id}`)).toHaveText(
+      "Withdrawn by applicant"
+    );
+
+    const lateResponsePromise = staleLandlord1Tab.waitForResponse(
+      (res) =>
+        res.request().method() === "POST" &&
+        res.url().includes(`/workspace/landlord/requests/${req1Id}`)
+    );
+    await staleLandlord1Tab.getByRole("button", { name: "Save verification decision" }).click();
+    const lateResponseRes = await lateResponsePromise;
+    expect(lateResponseRes.status()).toBe(403);
+    await expect(staleLandlord1Tab.getByRole("heading", { name: "Access denied" })).toBeVisible();
+    await staleLandlord1Tab.close();
+
+    // Regression 1: submitting the original initial share form after req1 withdrawal is rejected
+    await staleInitialShareTab.getByLabel("Target sandbox landlord account ID").fill(landlord2Id);
+    await staleInitialShareTab.getByRole("button", { name: "Share with sandbox landlord" }).click();
+    await expect(staleInitialShareTab).toHaveURL(/notice=share-conflict/, { timeout: 15_000 });
+    await expect(
+      staleInitialShareTab.getByTestId("applicant-landlord-history-count")
+    ).toHaveText("1 request(s)");
+    await expect(
+      staleInitialShareTab.getByTestId(`applicant-history-status-${req1Id}`)
+    ).toHaveText("Withdrawn by applicant");
+    await expect(
+      staleInitialShareTab.getByTestId("applicant-landlord-request-status")
+    ).toHaveCount(0);
+    await staleInitialShareTab.close();
+
+    // Both landlords still see no active requests; Landlord 1 detail remains 403
+    await landlord1Page.goto("/workspace/landlord/requests");
+    await expect(landlord1Page.getByTestId("landlord-requests-total")).toHaveText("0 total");
+    const deniedOldDetail = await landlord1Page.goto(`/workspace/landlord/requests/${req1Id}`);
+    expect(deniedOldDetail?.status()).toBe(403);
+    await expect(landlord1Page.getByRole("heading", { name: "Access denied" })).toBeVisible();
+    await landlord2Page.goto("/workspace/landlord/requests");
+    await expect(landlord2Page.getByTestId("landlord-requests-total")).toHaveText("0 total");
+
+    // Applicant workspace reflects withdrawn state
+    await page.goto("/workspace/applicant");
+    await expect(page.getByTestId("workspace-landlord-request-status")).toHaveText(
+      "Withdrawn (ready to resend)"
+    );
+    await page.getByRole("link", { name: "View submitted receipt" }).click();
+
+    // 5. Resend explicitly to Landlord 2 -> gets new request ID, enforces 1 active request, keeps req1 history
+    const duplicateResendTab = await page.context().newPage();
+    await duplicateResendTab.goto(`/workspace/applicant/draft/receipt?id=${draftId}`);
+    const staleResendTab = await page.context().newPage();
+    await staleResendTab.goto(`/workspace/applicant/draft/receipt?id=${draftId}`);
+    await expect(
+      staleResendTab.getByRole("button", { name: "Resend to sandbox landlord" })
+    ).toBeVisible();
+
+    await page.getByLabel("Target sandbox landlord account ID").fill(landlord2Id);
+    await page.getByRole("button", { name: "Resend to sandbox landlord" }).click();
+    await expect(page).toHaveURL(/notice=resent/, { timeout: 15_000 });
+    const req2Id =
+      (await page.getByTestId("applicant-landlord-request-id").textContent())?.trim() ?? "";
+    expect(req2Id).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(req2Id).not.toBe(req1Id);
+    await expect(page.getByTestId("applicant-landlord-history-count")).toHaveText("2 request(s)");
+    await expect(page.getByTestId(`applicant-history-status-${req2Id}`)).toHaveText(
+      "Pending landlord review"
+    );
+    await expect(page.getByTestId(`applicant-history-status-${req1Id}`)).toHaveText(
+      "Withdrawn by applicant"
+    );
+
+    // Duplicate resend tab while req2 is active rejected cleanly without creating another request
+    await duplicateResendTab.getByLabel("Target sandbox landlord account ID").fill(landlord1Id);
+    await duplicateResendTab.getByRole("button", { name: "Resend to sandbox landlord" }).click();
+    await expect(duplicateResendTab).toHaveURL(/notice=already-shared/, { timeout: 15_000 });
+    await expect(duplicateResendTab.getByTestId("applicant-landlord-history-count")).toHaveText(
+      "2 request(s)"
+    );
+    await duplicateResendTab.close();
+
+    // Regression 2: withdraw req2, then submit older resend form (bound to req1 v2) -> rejected
+    await page.getByRole("button", { name: "Withdraw pending request" }).click();
+    await expect(page).toHaveURL(/notice=withdrawn/, { timeout: 15_000 });
+    await expect(page.getByTestId(`applicant-history-status-${req2Id}`)).toHaveText(
+      "Withdrawn by applicant"
+    );
+
+    await staleResendTab.getByLabel("Target sandbox landlord account ID").fill(landlord1Id);
+    await staleResendTab.getByRole("button", { name: "Resend to sandbox landlord" }).click();
+    await expect(staleResendTab).toHaveURL(/notice=share-conflict/, { timeout: 15_000 });
+    await expect(staleResendTab.getByTestId("applicant-landlord-history-count")).toHaveText(
+      "2 request(s)"
+    );
+    await expect(
+      staleResendTab.getByTestId(`applicant-history-status-${req2Id}`)
+    ).toHaveText("Withdrawn by applicant");
+    await expect(
+      staleResendTab.getByTestId(`applicant-history-status-${req1Id}`)
+    ).toHaveText("Withdrawn by applicant");
+    await expect(
+      staleResendTab.getByTestId("applicant-landlord-request-status")
+    ).toHaveCount(0);
+    await staleResendTab.close();
+
+    // Neither landlord received access from the rejected stale resend
+    await landlord1Page.goto("/workspace/landlord/requests");
+    await expect(landlord1Page.getByTestId("landlord-requests-total")).toHaveText("0 total");
+    await landlord2Page.goto("/workspace/landlord/requests");
+    await expect(landlord2Page.getByTestId("landlord-requests-total")).toHaveText("0 total");
+
+    // Valid resend bound to latest withdrawn req2 -> req3
+    await page.getByLabel("Target sandbox landlord account ID").fill(landlord2Id);
+    await page.getByRole("button", { name: "Resend to sandbox landlord" }).click();
+    await expect(page).toHaveURL(/notice=resent/, { timeout: 15_000 });
+    const req3Id =
+      (await page.getByTestId("applicant-landlord-request-id").textContent())?.trim() ?? "";
+    expect(req3Id).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(req3Id).not.toBe(req2Id);
+    expect(req3Id).not.toBe(req1Id);
+    await expect(page.getByTestId("applicant-landlord-history-count")).toHaveText("3 request(s)");
+
+    // 6. Order 2: Landlord 2 confirms req3 BEFORE stale applicant withdrawal arrives
+    const staleWithdrawTab = await page.context().newPage();
+    await staleWithdrawTab.goto(`/workspace/applicant/draft/receipt?id=${draftId}`);
+    await expect(staleWithdrawTab.getByTestId("applicant-landlord-request-id")).toHaveText(req3Id);
+
+    await landlord2Page.goto("/workspace/landlord/requests");
+    await expect(landlord2Page.getByTestId("landlord-requests-total")).toHaveText("1 total");
+    await landlord2Page.getByRole("link", { name: "Review request" }).click();
+    await landlord2Page
+      .getByLabel("Synthetic response note")
+      .selectOption("confirmed-ledger-match");
+    await landlord2Page.getByRole("button", { name: "Save verification decision" }).click();
+    await expect(landlord2Page).toHaveURL(/notice=confirmed/, { timeout: 15_000 });
+    await expect(landlord2Page.getByTestId("landlord-detail-status")).toHaveText("Confirmed");
+
+    // Stale applicant withdrawal loses & preserves Landlord 2's confirmed decision
+    await staleWithdrawTab.getByRole("button", { name: "Withdraw pending request" }).click();
+    await expect(staleWithdrawTab).toHaveURL(/notice=withdraw-conflict/, { timeout: 15_000 });
+    await expect(staleWithdrawTab.getByTestId("applicant-landlord-request-status")).toHaveText(
+      "Confirmed by landlord"
+    );
+    await expect(staleWithdrawTab.getByTestId(`applicant-history-status-${req3Id}`)).toHaveText(
+      "Confirmed by landlord"
+    );
+    await expect(staleWithdrawTab.getByTestId(`applicant-history-status-${req2Id}`)).toHaveText(
+      "Withdrawn by applicant"
+    );
+    await expect(staleWithdrawTab.getByTestId(`applicant-history-status-${req1Id}`)).toHaveText(
+      "Withdrawn by applicant"
+    );
+    // Receipt remains completely immutable; Landlord 1 still sees 0 requests
+    await expect(staleWithdrawTab.getByTestId("account-receipt-code")).toHaveText(confirmationCode);
+    await expect(
+      staleWithdrawTab.getByTestId("summary-draft-document-cedar-sample-lease")
+    ).toBeVisible();
+    await staleWithdrawTab.close();
+
+    await landlord1Page.goto("/workspace/landlord/requests");
+    await expect(landlord1Page.getByTestId("landlord-requests-total")).toHaveText("0 total");
+
+    // 7. Anonymous Harbor draft stays intact
+    await page.goto("/applicant/new-application");
+    await expect(page.getByText("Sample agency Harbor County")).toBeVisible();
+    await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");
+  } finally {
+    await landlord1Context.close();
+    await landlord2Context.close();
+  }
+});

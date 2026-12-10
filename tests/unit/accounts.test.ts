@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { Worker } from "node:worker_threads";
 import { describe, expect, it } from "vitest";
 import {
   accountOnboardingPercent,
@@ -2547,6 +2548,8 @@ describe("sandbox account onboarding, verification, and sessions", () => {
         store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
           expectedDraftId: draftId,
           expectedAgency: "cedar",
+          expectedPreviousRequestId: "",
+          expectedPreviousRevision: 0,
           landlordAccountId: landlord1.account.id,
         })
       ).toEqual({ ok: false, reason: "not-submitted" });
@@ -2568,6 +2571,8 @@ describe("sandbox account onboarding, verification, and sessions", () => {
         store.shareDraftWithLandlord(landlord1.token, landlord1.session.sessionId, {
           expectedDraftId: draftId,
           expectedAgency: "cedar",
+          expectedPreviousRequestId: "",
+          expectedPreviousRevision: 0,
           landlordAccountId: landlord1.account.id,
         })
       ).toEqual({ ok: false, reason: "role" });
@@ -2575,6 +2580,8 @@ describe("sandbox account onboarding, verification, and sessions", () => {
         store.shareDraftWithLandlord(avery.token, jordan.session.sessionId, {
           expectedDraftId: draftId,
           expectedAgency: "cedar",
+          expectedPreviousRequestId: "",
+          expectedPreviousRevision: 0,
           landlordAccountId: landlord1.account.id,
         })
       ).toEqual({ ok: false, reason: "conflict" });
@@ -2582,6 +2589,8 @@ describe("sandbox account onboarding, verification, and sessions", () => {
         store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
           expectedDraftId: draftId,
           expectedAgency: "harbor",
+          expectedPreviousRequestId: "",
+          expectedPreviousRevision: 0,
           landlordAccountId: landlord1.account.id,
         })
       ).toEqual({ ok: false, reason: "revision-conflict" });
@@ -2589,6 +2598,17 @@ describe("sandbox account onboarding, verification, and sessions", () => {
         store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
           expectedDraftId: draftId,
           expectedAgency: "cedar",
+          expectedPreviousRequestId: "",
+          expectedPreviousRevision: 1,
+          landlordAccountId: landlord1.account.id,
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+      expect(
+        store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedPreviousRequestId: "",
+          expectedPreviousRevision: 0,
           landlordAccountId: jordan.account.id,
         })
       ).toEqual({ ok: false, reason: "invalid-landlord" });
@@ -2596,6 +2616,8 @@ describe("sandbox account onboarding, verification, and sessions", () => {
         store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
           expectedDraftId: draftId,
           expectedAgency: "cedar",
+          expectedPreviousRequestId: "",
+          expectedPreviousRevision: 0,
           landlordAccountId: "nonexistent-landlord-id",
         })
       ).toEqual({ ok: false, reason: "invalid-landlord" });
@@ -2605,6 +2627,8 @@ describe("sandbox account onboarding, verification, and sessions", () => {
       const shared = store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
         expectedDraftId: draftId,
         expectedAgency: "cedar",
+        expectedPreviousRequestId: "",
+        expectedPreviousRevision: 0,
         landlordAccountId: landlord1.account.id,
       });
       expect(shared).toMatchObject({
@@ -2638,6 +2662,8 @@ describe("sandbox account onboarding, verification, and sessions", () => {
         store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
           expectedDraftId: draftId,
           expectedAgency: "cedar",
+          expectedPreviousRequestId: "",
+          expectedPreviousRevision: 0,
           landlordAccountId: landlord1.account.id,
         })
       ).toEqual({ ok: false, reason: "duplicate-request" });
@@ -2645,6 +2671,8 @@ describe("sandbox account onboarding, verification, and sessions", () => {
         store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
           expectedDraftId: draftId,
           expectedAgency: "cedar",
+          expectedPreviousRequestId: "",
+          expectedPreviousRevision: 0,
           landlordAccountId: landlord2.account.id,
         })
       ).toEqual({ ok: false, reason: "duplicate-request" });
@@ -2947,6 +2975,746 @@ describe("sandbox account onboarding, verification, and sessions", () => {
       });
     } finally {
       anonDrafts.close();
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("lets applicants withdraw pending requests, keeps withdrawn history, removes access from prior landlord, creates new IDs on resend, and enforces first-write-wins between withdrawal and response", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-acct-withdraw-resend-"));
+    let currentTime = 1_700_000_000;
+    const store = openAccountStore(join(dir, "accounts.sqlite"), {
+      nowSeconds: () => currentTime,
+    });
+    const anonDrafts = openDraftStore(join(dir, "anon-drafts.sqlite"));
+
+    try {
+      const avery = store.enroll("avery-morgan", "google");
+      const jordan = store.enroll("jordan-lee", "login-gov");
+      const landlord1 = store.enroll("taylor-chen", "email-password");
+      const landlord2 = store.enroll("taylor-chen", "microsoft");
+
+      const started = store.startApplicantAccountDraft(
+        avery.token,
+        avery.session.sessionId,
+        "cedar"
+      );
+      if (!started.ok || !started.draft) throw new Error("Expected started draft");
+      const draftId = started.draft.id;
+
+      store.attachApplicantAccountDocument(avery.token, avery.session.sessionId, {
+        expectedDraftId: draftId,
+        expectedAgency: "cedar",
+        expectedRevision: 1,
+        documentId: "cedar-sample-lease",
+      });
+      store.saveApplicantAccountDraft(avery.token, avery.session.sessionId, {
+        expectedDraftId: draftId,
+        expectedAgency: "cedar",
+        expectedRevision: 2,
+        months: "3",
+        reason: "lost-income",
+        householdSize: "2",
+        incomeBand: "under-2000",
+        rentArrears: "2400",
+        applicantPreset: "avery-morgan",
+        landlordPreset: "cedar-commons",
+      });
+      const submitted = store.submitApplicantAccountDraft(avery.token, avery.session.sessionId, {
+        expectedDraftId: draftId,
+        expectedAgency: "cedar",
+        expectedRevision: 3,
+        declaration: true,
+      });
+      if (!submitted.ok) throw new Error("Expected submission");
+      const confirmationCode = submitted.draft.confirmationCode;
+      const submittedAt = submitted.draft.submittedAt;
+
+      // Initial share with Landlord 1 -> req1 (pending, v1)
+      currentTime += 10;
+      const shared1 = store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
+        expectedDraftId: draftId,
+        expectedAgency: "cedar",
+        expectedPreviousRequestId: "",
+        expectedPreviousRevision: 0,
+        landlordAccountId: landlord1.account.id,
+      });
+      if (!shared1.ok) throw new Error("Expected initial share");
+      expect(shared1.isResend).toBe(false);
+      const req1 = shared1.request.id;
+
+      // Ownership, role, session binding, programme scope, and revision checks on withdraw
+      expect(
+        store.withdrawApplicantLandlordRequest(jordan.token, jordan.session.sessionId, {
+          expectedRequestId: req1,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+        })
+      ).toEqual({ ok: false, reason: "forbidden" });
+      expect(
+        store.withdrawApplicantLandlordRequest(landlord1.token, landlord1.session.sessionId, {
+          expectedRequestId: req1,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+        })
+      ).toEqual({ ok: false, reason: "role" });
+      expect(
+        store.withdrawApplicantLandlordRequest(avery.token, jordan.session.sessionId, {
+          expectedRequestId: req1,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+        })
+      ).toEqual({ ok: false, reason: "conflict" });
+      expect(
+        store.withdrawApplicantLandlordRequest(avery.token, avery.session.sessionId, {
+          expectedRequestId: req1,
+          expectedDraftId: draftId,
+          expectedAgency: "harbor",
+          expectedRevision: 1,
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+      expect(
+        store.withdrawApplicantLandlordRequest(avery.token, avery.session.sessionId, {
+          expectedRequestId: req1,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 2,
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+
+      // Order 1: Applicant withdrawal wins first -> req1 becomes withdrawn at v2
+      currentTime += 10;
+      const withdrawn = store.withdrawApplicantLandlordRequest(
+        avery.token,
+        avery.session.sessionId,
+        {
+          expectedRequestId: req1,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+        }
+      );
+      expect(withdrawn).toMatchObject({
+        ok: true,
+        request: {
+          id: req1,
+          landlordAccountId: landlord1.account.id,
+          status: "withdrawn",
+          revision: 2,
+        },
+      });
+      if (!withdrawn.ok) throw new Error("Expected withdrawal");
+      expect(withdrawn.request.withdrawnAt).toBeTruthy();
+
+      // Stale / duplicate withdraw rejected cleanly
+      expect(
+        store.withdrawApplicantLandlordRequest(avery.token, avery.session.sessionId, {
+          expectedRequestId: req1,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+      expect(
+        store.withdrawApplicantLandlordRequest(avery.token, avery.session.sessionId, {
+          expectedRequestId: req1,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 2,
+        })
+      ).toEqual({ ok: false, reason: "not-pending" });
+
+      // Previous landlord loses list, detail, and response access; concurrent late response fails cleanly
+      expect(store.listLandlordVerificationRequests(landlord1.token)).toMatchObject({
+        ok: true,
+        requests: [],
+      });
+      expect(store.getLandlordVerificationRequest(landlord1.token, req1)).toEqual({
+        ok: false,
+        reason: "forbidden",
+      });
+      expect(
+        store.respondToLandlordRequest(landlord1.token, landlord1.session.sessionId, {
+          expectedRequestId: req1,
+          expectedApplicantId: avery.account.id,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+          decision: "confirmed",
+          notePreset: "confirmed-ledger-match",
+        })
+      ).toEqual({ ok: false, reason: "forbidden" });
+
+      // Applicant has no active request, yet keeps withdrawn req1 in history
+      expect(store.getApplicantLandlordRequest(avery.token, draftId)).toMatchObject({
+        ok: true,
+        request: null,
+        history: [
+          {
+            id: req1,
+            landlordAccountId: landlord1.account.id,
+            status: "withdrawn",
+            revision: 2,
+          },
+        ],
+      });
+
+      // Submitting the stale original share form (empty history) after req1 withdrawal is rejected
+      // and leaves history & landlord access unchanged
+      expect(
+        store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedPreviousRequestId: "",
+          expectedPreviousRevision: 0,
+          landlordAccountId: landlord2.account.id,
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+      expect(
+        store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedPreviousRequestId: req1,
+          expectedPreviousRevision: 1,
+          landlordAccountId: landlord2.account.id,
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+      expect(store.listLandlordVerificationRequests(landlord2.token)).toMatchObject({
+        ok: true,
+        requests: [],
+      });
+      expect(store.getApplicantLandlordRequest(avery.token, draftId)).toMatchObject({
+        ok: true,
+        request: null,
+        history: [{ id: req1, status: "withdrawn", revision: 2 }],
+      });
+
+      // Resend explicitly bound to withdrawn req1 (v2) to Landlord 2 -> creates req2 & enforces single active request
+      currentTime += 10;
+      const resent = store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
+        expectedDraftId: draftId,
+        expectedAgency: "cedar",
+        expectedPreviousRequestId: req1,
+        expectedPreviousRevision: 2,
+        landlordAccountId: landlord2.account.id,
+      });
+      expect(resent).toMatchObject({
+        ok: true,
+        isResend: true,
+        request: {
+          landlordAccountId: landlord2.account.id,
+          status: "pending",
+          revision: 1,
+          withdrawnAt: null,
+        },
+      });
+      if (!resent.ok) throw new Error("Expected resend");
+      const req2 = resent.request.id;
+      expect(req2).not.toBe(req1);
+
+      expect(
+        store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedPreviousRequestId: req1,
+          expectedPreviousRevision: 2,
+          landlordAccountId: landlord1.account.id,
+        })
+      ).toEqual({ ok: false, reason: "duplicate-request" });
+
+      // Withdraw req2 cleanly -> submitting an older resend bound to req1 (v2) must be rejected cleanly
+      currentTime += 10;
+      const withdrawn2 = store.withdrawApplicantLandlordRequest(
+        avery.token,
+        avery.session.sessionId,
+        {
+          expectedRequestId: req2,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+        }
+      );
+      expect(withdrawn2).toMatchObject({
+        ok: true,
+        request: { id: req2, status: "withdrawn", revision: 2 },
+      });
+      expect(
+        store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedPreviousRequestId: req1,
+          expectedPreviousRevision: 2,
+          landlordAccountId: landlord1.account.id,
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+      expect(
+        store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedPreviousRequestId: req2,
+          expectedPreviousRevision: 1,
+          landlordAccountId: landlord1.account.id,
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+      expect(store.listLandlordVerificationRequests(landlord1.token)).toMatchObject({
+        ok: true,
+        requests: [],
+      });
+      expect(store.listLandlordVerificationRequests(landlord2.token)).toMatchObject({
+        ok: true,
+        requests: [],
+      });
+      expect(store.getApplicantLandlordRequest(avery.token, draftId)).toMatchObject({
+        ok: true,
+        request: null,
+        history: [
+          { id: req2, status: "withdrawn", revision: 2, landlordAccountId: landlord2.account.id },
+          { id: req1, status: "withdrawn", revision: 2, landlordAccountId: landlord1.account.id },
+        ],
+      });
+
+      // Valid resend bound to latest withdrawn req2 (v2) -> req3
+      currentTime += 10;
+      const resent2 = store.shareDraftWithLandlord(avery.token, avery.session.sessionId, {
+        expectedDraftId: draftId,
+        expectedAgency: "cedar",
+        expectedPreviousRequestId: req2,
+        expectedPreviousRevision: 2,
+        landlordAccountId: landlord2.account.id,
+      });
+      expect(resent2).toMatchObject({
+        ok: true,
+        isResend: true,
+        request: {
+          landlordAccountId: landlord2.account.id,
+          status: "pending",
+          revision: 1,
+          withdrawnAt: null,
+        },
+      });
+      if (!resent2.ok) throw new Error("Expected second resend");
+      const req3 = resent2.request.id;
+      expect(req3).not.toBe(req2);
+      expect(req3).not.toBe(req1);
+
+      expect(store.listLandlordVerificationRequests(landlord1.token)).toMatchObject({
+        ok: true,
+        requests: [],
+      });
+      expect(store.listLandlordVerificationRequests(landlord2.token)).toMatchObject({
+        ok: true,
+        requests: [{ id: req3, status: "pending", revision: 1 }],
+      });
+
+      // Order 2: Landlord 2 responds FIRST on req3 -> stale applicant withdrawal loses & response stands
+      currentTime += 10;
+      const confirmed3 = store.respondToLandlordRequest(
+        landlord2.token,
+        landlord2.session.sessionId,
+        {
+          expectedRequestId: req3,
+          expectedApplicantId: avery.account.id,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+          decision: "confirmed",
+          notePreset: "confirmed-ledger-match",
+        }
+      );
+      expect(confirmed3).toMatchObject({
+        ok: true,
+        request: { id: req3, status: "confirmed", revision: 2 },
+      });
+
+      // Both stale v1 and current v2 withdrawal attempts fail cleanly after landlord responded
+      expect(
+        store.withdrawApplicantLandlordRequest(avery.token, avery.session.sessionId, {
+          expectedRequestId: req3,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+        })
+      ).toEqual({ ok: false, reason: "revision-conflict" });
+      expect(
+        store.withdrawApplicantLandlordRequest(avery.token, avery.session.sessionId, {
+          expectedRequestId: req3,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 2,
+        })
+      ).toEqual({ ok: false, reason: "not-pending" });
+
+      // History preserves newest active confirmed req3 + withdrawn req2 + withdrawn req1; receipt untouched
+      expect(store.getApplicantLandlordRequest(avery.token, draftId)).toMatchObject({
+        ok: true,
+        request: { id: req3, status: "confirmed", revision: 2 },
+        history: [
+          { id: req3, status: "confirmed", landlordAccountId: landlord2.account.id },
+          { id: req2, status: "withdrawn", landlordAccountId: landlord2.account.id },
+          { id: req1, status: "withdrawn", landlordAccountId: landlord1.account.id },
+        ],
+      });
+      expect(store.getApplicantAccountReceipt(avery.token, draftId)).toMatchObject({
+        ok: true,
+        receipt: {
+          id: draftId,
+          revision: 4,
+          confirmationCode,
+          submittedAt,
+          attachedDocuments: ["cedar-sample-lease"],
+        },
+      });
+    } finally {
+      anonDrafts.close();
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("migrates Phase 6A landlord_verification_requests tables safely so withdrawn history and resend work cleanly", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-acct-migrate-6a-"));
+    const dbPath = join(dir, "phase6a.sqlite");
+    const legacy = new DatabaseSync(dbPath);
+    legacy.exec(`
+      CREATE TABLE sandbox_accounts (
+        id TEXT PRIMARY KEY,
+        preset_id TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        synthetic_email TEXT NOT NULL,
+        synthetic_phone TEXT NOT NULL,
+        role TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        email_verified INTEGER NOT NULL DEFAULT 0,
+        email_verified_at TEXT,
+        phone_verified INTEGER NOT NULL DEFAULT 0,
+        phone_verified_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE account_application_drafts (
+        account_id TEXT PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        agency TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 1,
+        months INTEGER,
+        reason TEXT,
+        household_size INTEGER,
+        income_band TEXT,
+        rent_arrears INTEGER,
+        applicant_preset TEXT,
+        landlord_preset TEXT,
+        declaration INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'draft',
+        confirmation_code TEXT,
+        submitted_at TEXT,
+        sample_documents TEXT NOT NULL DEFAULT '[]',
+        submitted_documents_snapshot TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE landlord_verification_requests (
+        id TEXT PRIMARY KEY,
+        applicant_account_id TEXT NOT NULL,
+        landlord_account_id TEXT NOT NULL,
+        draft_id TEXT NOT NULL,
+        agency TEXT NOT NULL,
+        confirmation_code TEXT NOT NULL,
+        property_preset TEXT NOT NULL,
+        applicant_preset TEXT,
+        months INTEGER NOT NULL,
+        rent_arrears INTEGER NOT NULL,
+        lease_document_title TEXT,
+        status TEXT NOT NULL DEFAULT 'pending',
+        revision INTEGER NOT NULL DEFAULT 1,
+        landlord_note TEXT NOT NULL DEFAULT 'none',
+        requested_at TEXT NOT NULL,
+        responded_at TEXT,
+        updated_at TEXT NOT NULL,
+        UNIQUE (applicant_account_id, draft_id)
+      );
+    `);
+
+    const insAcct = legacy.prepare(
+      `INSERT INTO sandbox_accounts (
+        id, preset_id, display_name, synthetic_email, synthetic_phone, role, provider, created_at
+      ) VALUES (?, ?, ?, 'x@example.test', '202-555-0100', ?, 'google', '2026-12-08T00:00:00.000Z')`
+    );
+    insAcct.run("acct-app", "avery-morgan", "Avery J. Morgan", "applicant");
+    insAcct.run("acct-ll1", "taylor-chen", "Taylor 1", "landlord");
+    insAcct.run("acct-ll2", "taylor-chen", "Taylor 2", "landlord");
+
+    const draftId = "55555555-5555-4555-8555-555555555555";
+    const req1Id = "66666666-6666-4666-8666-666666666666";
+    legacy
+      .prepare(
+        `INSERT INTO account_application_drafts (
+          account_id, id, agency, revision, months, reason, household_size, income_band,
+          rent_arrears, applicant_preset, landlord_preset, declaration, status, confirmation_code,
+          submitted_at, sample_documents, submitted_documents_snapshot, created_at, updated_at
+        ) VALUES (
+          'acct-app', ?, 'cedar', 4, 3, 'lost-income', 2, 'under-2000',
+          2400, 'avery-morgan', 'cedar-commons', 1, 'submitted', 'HB-SIM-MIGR6A01',
+          '2026-12-08T01:00:00.000Z', '[]', '[]', '2026-12-08T00:00:00.000Z', '2026-12-08T01:00:00.000Z'
+        )`
+      )
+      .run(draftId);
+    legacy
+      .prepare(
+        `INSERT INTO landlord_verification_requests (
+          id, applicant_account_id, landlord_account_id, draft_id, agency, confirmation_code,
+          property_preset, applicant_preset, months, rent_arrears, lease_document_title,
+          status, revision, landlord_note, requested_at, responded_at, updated_at
+        ) VALUES (
+          ?, 'acct-app', 'acct-ll1', ?, 'cedar', 'HB-SIM-MIGR6A01',
+          'cedar-commons', 'avery-morgan', 3, 2400, NULL,
+          'pending', 1, 'none', '2026-12-08T02:00:00.000Z', NULL, '2026-12-08T02:00:00.000Z'
+        )`
+      )
+      .run(req1Id, draftId);
+    legacy.close();
+
+    const store = openAccountStore(dbPath);
+    try {
+      const appSess = store.startSessionForAccount("acct-app")!;
+      expect(
+        store.withdrawApplicantLandlordRequest(appSess.token, appSess.sessionId, {
+          expectedRequestId: req1Id,
+          expectedDraftId: draftId,
+          expectedAgency: "cedar",
+          expectedRevision: 1,
+        })
+      ).toMatchObject({ ok: true, request: { id: req1Id, status: "withdrawn", revision: 2 } });
+
+      const resent = store.shareDraftWithLandlord(appSess.token, appSess.sessionId, {
+        expectedDraftId: draftId,
+        expectedAgency: "cedar",
+        expectedPreviousRequestId: req1Id,
+        expectedPreviousRevision: 2,
+        landlordAccountId: "acct-ll2",
+      });
+      expect(resent).toMatchObject({
+        ok: true,
+        isResend: true,
+        request: { landlordAccountId: "acct-ll2", status: "pending", revision: 1 },
+      });
+      if (!resent.ok) throw new Error("Expected migrated resend");
+      expect(resent.request.id).not.toBe(req1Id);
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("rechecks schema under the migration lock and preserves withdrawn_at across concurrent opens", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-acct-concurrent-migrate-"));
+    const dbPath = join(dir, "concurrent-phase6a.sqlite");
+    const setup = new DatabaseSync(dbPath);
+    setup.exec(`
+      CREATE TABLE sandbox_accounts (
+        id TEXT PRIMARY KEY,
+        preset_id TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        synthetic_email TEXT NOT NULL,
+        synthetic_phone TEXT NOT NULL,
+        role TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        email_verified INTEGER NOT NULL DEFAULT 0,
+        email_verified_at TEXT,
+        phone_verified INTEGER NOT NULL DEFAULT 0,
+        phone_verified_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE account_application_drafts (
+        account_id TEXT PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        agency TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 1,
+        months INTEGER,
+        reason TEXT,
+        household_size INTEGER,
+        income_band TEXT,
+        rent_arrears INTEGER,
+        applicant_preset TEXT,
+        landlord_preset TEXT,
+        declaration INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'draft',
+        confirmation_code TEXT,
+        submitted_at TEXT,
+        sample_documents TEXT NOT NULL DEFAULT '[]',
+        submitted_documents_snapshot TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE landlord_verification_requests (
+        id TEXT PRIMARY KEY,
+        applicant_account_id TEXT NOT NULL,
+        landlord_account_id TEXT NOT NULL,
+        draft_id TEXT NOT NULL,
+        agency TEXT NOT NULL,
+        confirmation_code TEXT NOT NULL,
+        property_preset TEXT NOT NULL,
+        applicant_preset TEXT,
+        months INTEGER NOT NULL,
+        rent_arrears INTEGER NOT NULL,
+        lease_document_title TEXT,
+        status TEXT NOT NULL DEFAULT 'pending',
+        revision INTEGER NOT NULL DEFAULT 1,
+        landlord_note TEXT NOT NULL DEFAULT 'none',
+        requested_at TEXT NOT NULL,
+        responded_at TEXT,
+        updated_at TEXT NOT NULL,
+        UNIQUE (applicant_account_id, draft_id)
+      );
+    `);
+
+    const insAcct = setup.prepare(
+      `INSERT INTO sandbox_accounts (
+        id, preset_id, display_name, synthetic_email, synthetic_phone, role, provider, created_at
+      ) VALUES (?, ?, ?, 'x@example.test', '202-555-0100', ?, 'google', '2026-12-08T00:00:00.000Z')`
+    );
+    insAcct.run("acct-app", "avery-morgan", "Avery J. Morgan", "applicant");
+    insAcct.run("acct-ll1", "taylor-chen", "Taylor 1", "landlord");
+    insAcct.run("acct-ll2", "taylor-chen", "Taylor 2", "landlord");
+
+    const draftId = "77777777-7777-4777-8777-777777777777";
+    const req1Id = "88888888-8888-4888-8888-888888888888";
+    setup
+      .prepare(
+        `INSERT INTO account_application_drafts (
+          account_id, id, agency, revision, months, reason, household_size, income_band,
+          rent_arrears, applicant_preset, landlord_preset, declaration, status, confirmation_code,
+          submitted_at, sample_documents, submitted_documents_snapshot, created_at, updated_at
+        ) VALUES (
+          'acct-app', ?, 'cedar', 4, 3, 'lost-income', 2, 'under-2000',
+          2400, 'avery-morgan', 'cedar-commons', 1, 'submitted', 'HB-SIM-CONC6B01',
+          '2026-12-08T01:00:00.000Z', '[]', '[]', '2026-12-08T00:00:00.000Z', '2026-12-08T01:00:00.000Z'
+        )`
+      )
+      .run(draftId);
+    setup
+      .prepare(
+        `INSERT INTO landlord_verification_requests (
+          id, applicant_account_id, landlord_account_id, draft_id, agency, confirmation_code,
+          property_preset, applicant_preset, months, rent_arrears, lease_document_title,
+          status, revision, landlord_note, requested_at, responded_at, updated_at
+        ) VALUES (
+          ?, 'acct-app', 'acct-ll1', ?, 'cedar', 'HB-SIM-CONC6B01',
+          'cedar-commons', 'avery-morgan', 3, 2400, NULL,
+          'pending', 1, 'none', '2026-12-08T02:00:00.000Z', NULL, '2026-12-08T02:00:00.000Z'
+        )`
+      )
+      .run(req1Id, draftId);
+    setup.close();
+
+    const preservedWithdrawnAt = "2026-12-09T12:34:56.000Z";
+    const workerCode = `
+      const { parentPort, workerData } = require("node:worker_threads");
+      const { DatabaseSync } = require("node:sqlite");
+      const db = new DatabaseSync(workerData.dbPath);
+      db.exec("PRAGMA busy_timeout = 5000;");
+      db.exec("PRAGMA foreign_keys = OFF;");
+      db.exec("BEGIN IMMEDIATE;");
+      parentPort.postMessage("locked");
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150);
+      db.exec(\`
+        CREATE TABLE landlord_verification_requests_next (
+          id TEXT PRIMARY KEY,
+          applicant_account_id TEXT NOT NULL,
+          landlord_account_id TEXT NOT NULL,
+          draft_id TEXT NOT NULL,
+          agency TEXT NOT NULL,
+          confirmation_code TEXT NOT NULL,
+          property_preset TEXT NOT NULL,
+          applicant_preset TEXT,
+          months INTEGER NOT NULL,
+          rent_arrears INTEGER NOT NULL,
+          lease_document_title TEXT,
+          status TEXT NOT NULL DEFAULT 'pending',
+          revision INTEGER NOT NULL DEFAULT 1,
+          landlord_note TEXT NOT NULL DEFAULT 'none',
+          requested_at TEXT NOT NULL,
+          responded_at TEXT,
+          withdrawn_at TEXT,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (applicant_account_id) REFERENCES sandbox_accounts (id) ON DELETE CASCADE,
+          FOREIGN KEY (landlord_account_id) REFERENCES sandbox_accounts (id) ON DELETE CASCADE,
+          FOREIGN KEY (draft_id) REFERENCES account_application_drafts (id) ON DELETE CASCADE
+        );
+        INSERT INTO landlord_verification_requests_next (
+          id, applicant_account_id, landlord_account_id, draft_id, agency,
+          confirmation_code, property_preset, applicant_preset, months, rent_arrears,
+          lease_document_title, status, revision, landlord_note,
+          requested_at, responded_at, withdrawn_at, updated_at
+        )
+        SELECT
+          id, applicant_account_id, landlord_account_id, draft_id, agency,
+          confirmation_code, property_preset, applicant_preset, months, rent_arrears,
+          lease_document_title, 'withdrawn', 2, landlord_note,
+          requested_at, responded_at, '${preservedWithdrawnAt}', '${preservedWithdrawnAt}'
+        FROM landlord_verification_requests;
+        DROP TABLE landlord_verification_requests;
+        ALTER TABLE landlord_verification_requests_next RENAME TO landlord_verification_requests;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_active_landlord_request_per_draft
+        ON landlord_verification_requests (applicant_account_id, draft_id)
+        WHERE status != 'withdrawn';
+      \`);
+      db.exec("COMMIT");
+      db.exec("PRAGMA foreign_keys = ON;");
+      db.close();
+      parentPort.postMessage("done");
+    `;
+
+    const worker = new Worker(workerCode, {
+      eval: true,
+      workerData: { dbPath },
+    });
+
+    const store = await new Promise<ReturnType<typeof openAccountStore>>((resolve, reject) => {
+      let workerDone = false;
+      let openedStore: ReturnType<typeof openAccountStore> | undefined;
+      worker.on("error", reject);
+      worker.on("message", (msg) => {
+        if (msg === "locked") {
+          try {
+            openedStore = openAccountStore(dbPath);
+            if (workerDone) resolve(openedStore);
+          } catch (error) {
+            reject(error);
+          }
+        } else if (msg === "done") {
+          workerDone = true;
+          if (openedStore) resolve(openedStore);
+        }
+      });
+    });
+    await worker.terminate();
+
+    try {
+      const appSess = store.startSessionForAccount("acct-app")!;
+      expect(store.getApplicantLandlordRequest(appSess.token, draftId)).toMatchObject({
+        ok: true,
+        request: null,
+        history: [
+          {
+            id: req1Id,
+            status: "withdrawn",
+            revision: 2,
+            withdrawnAt: preservedWithdrawnAt,
+          },
+        ],
+      });
+
+      const inspect = new DatabaseSync(dbPath);
+      const indexRow = inspect
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_active_landlord_request_per_draft'"
+        )
+        .get() as { name: string } | undefined;
+      inspect.close();
+      expect(indexRow?.name).toBe("idx_active_landlord_request_per_draft");
+    } finally {
       store.close();
       rmSync(dir, { recursive: true, force: true });
     }

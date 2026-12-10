@@ -552,7 +552,12 @@ export function resolveDisplaySampleDocuments(
   return buildSubmittedDocumentSnapshot(draft.agency, draft.attachedDocuments, catalog);
 }
 
-export const landlordRequestStatuses = ["pending", "confirmed", "discrepancy"] as const;
+export const landlordRequestStatuses = [
+  "pending",
+  "confirmed",
+  "discrepancy",
+  "withdrawn",
+] as const;
 export type LandlordRequestStatus = (typeof landlordRequestStatuses)[number];
 export type LandlordRequestDecision = "confirmed" | "discrepancy";
 

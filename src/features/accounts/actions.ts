@@ -497,6 +497,8 @@ export async function shareSubmittedDraftWithLandlord(formData: FormData) {
   const outcome = accountStore().shareDraftWithLandlord(token, formData.get("sessionId"), {
     expectedDraftId: draftId,
     expectedAgency: formData.get("agency"),
+    expectedPreviousRequestId: formData.get("expectedPreviousRequestId"),
+    expectedPreviousRevision: formData.get("expectedPreviousRevision"),
     landlordAccountId: formData.get("landlordAccountId"),
   });
 
@@ -530,7 +532,47 @@ export async function shareSubmittedDraftWithLandlord(formData: FormData) {
   revalidatePath("/workspace/applicant");
   revalidatePath("/workspace/landlord");
   revalidatePath("/workspace/landlord/requests");
-  redirect(`${receiptPath}?id=${outcome.request.draftId}&notice=shared`);
+  const notice = outcome.isResend ? "resent" : "shared";
+  redirect(`${receiptPath}?id=${outcome.request.draftId}&notice=${notice}`);
+}
+
+export async function withdrawPendingLandlordRequest(formData: FormData) {
+  const jar = await cookies();
+  const token = jar.get(accountCookie)?.value ?? "";
+  const requestId = formData.get("requestId");
+  const draftId = formData.get("draftId");
+  const outcome = accountStore().withdrawApplicantLandlordRequest(token, formData.get("sessionId"), {
+    expectedRequestId: requestId,
+    expectedDraftId: draftId,
+    expectedAgency: formData.get("agency"),
+    expectedRevision: formData.get("revision"),
+  });
+
+  const receiptPath = "/workspace/applicant/draft/receipt";
+  const idQuery = typeof draftId === "string" && draftId ? `id=${encodeURIComponent(draftId)}&` : "";
+
+  if (!outcome.ok) {
+    if (outcome.reason === "session") {
+      jar.delete(accountCookie);
+      redirect("/sign-in?reason=signin-required");
+    }
+    if (outcome.reason === "role" || outcome.reason === "forbidden") {
+      forbidden();
+    }
+    if (outcome.reason === "revision-conflict" || outcome.reason === "not-pending") {
+      redirect(`${receiptPath}?${idQuery}notice=withdraw-conflict`);
+    }
+    redirect(`${receiptPath}?${idQuery}notice=stale-session`);
+  }
+
+  revalidatePath(receiptPath);
+  revalidatePath("/workspace/applicant");
+  revalidatePath("/workspace/landlord");
+  revalidatePath("/workspace/landlord/requests");
+  if (typeof requestId === "string" && /^[0-9a-f-]{36}$/i.test(requestId)) {
+    revalidatePath(`/workspace/landlord/requests/${requestId}`);
+  }
+  redirect(`${receiptPath}?id=${outcome.request.draftId}&notice=withdrawn`);
 }
 
 export async function respondToLandlordVerificationRequest(formData: FormData) {

@@ -243,7 +243,9 @@ export async function ProtectedWorkspaceView({
                     : applicantLandlordRequest.request.status === "discrepancy"
                       ? "Discrepancy flagged by landlord"
                       : "Pending landlord review"
-                  : "Not shared with landlord"}
+                  : applicantLandlordRequest.history.some((item) => item.status === "withdrawn")
+                    ? "Withdrawn (ready to resend)"
+                    : "Not shared with landlord"}
               </span>
             </p>
           )}
