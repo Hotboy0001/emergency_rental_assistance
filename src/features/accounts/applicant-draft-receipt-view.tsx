@@ -250,8 +250,13 @@ export async function ApplicantDraftReceiptView({
                     name="landlordAccountId"
                     type="text"
                     required
-                    placeholder="Paste landlord account ID from /workspace/landlord"
+                    aria-describedby="share-landlord-id-hint"
+                    placeholder="Paste acct-... landlord ID"
                   />
+                  <small id="share-landlord-id-hint" className="field-hint">
+                    Ask the sandbox landlord to copy their account ID from{" "}
+                    <code>/workspace/landlord</code>.
+                  </small>
                 </div>
                 <div className="actions">
                   <button className="button" type="submit">

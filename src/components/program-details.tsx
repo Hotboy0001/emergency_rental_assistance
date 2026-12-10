@@ -112,13 +112,18 @@ export function ProgramDetailsView() {
         </ul>
 
         <div className="actions">
-          <Link className="button secondary" href={`/eligibility?program=${program.id}`}>
-            Check preliminary eligibility
+          <Link className="button" href={`/eligibility?program=${program.id}`}>
+            Check preliminary eligibility <ArrowRight size={17} aria-hidden />
           </Link>
           {program.draftSupported ? (
-            <Link className="button" href={`/applicant/new-application?agency=${program.id}`}>
-              Start sample draft for this agency <ArrowRight size={17} aria-hidden />
-            </Link>
+            <>
+              <Link className="button secondary" href={`/register?program=${program.id}`}>
+                Create sample account to apply
+              </Link>
+              <Link className="button secondary" href={`/applicant/new-application?agency=${program.id}`}>
+                Try anonymous draft demo
+              </Link>
+            </>
           ) : (
             <Link className="button secondary" href="/find-assistance">
               Browse open sample programmes

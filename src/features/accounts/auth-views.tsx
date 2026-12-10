@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import Link from "next/link";
 import { AuthDemo } from "@/components/demo";
 import { Action } from "@/components/ui";
+import type { SupportedDraftProgramId } from "@/lib/programs";
 import {
   confirmSampleEmail,
   confirmSamplePhone,
@@ -37,15 +38,25 @@ export async function AccountAuthView({
   page,
   reason,
   notice,
+  program,
 }: {
   page: "sign-in" | "register" | "verify-email" | "verify-phone" | "sessions";
   reason?: string;
   notice?: string;
+  program?: SupportedDraftProgramId;
 }) {
+  const programQuery = program ? `?program=${program}` : "";
+
   if (page === "sign-in" || page === "register") {
     const current = await getCurrentSandboxAccount();
     const reasonText = reason && Object.hasOwn(reasonMessages, reason) ? reasonMessages[reason] : "";
     const noticeText = notice && Object.hasOwn(noticeMessages, notice) ? noticeMessages[notice] : "";
+    const workspaceHref =
+      current?.account.role === "applicant" && program
+        ? `/workspace/applicant?program=${program}`
+        : current
+          ? `/workspace/${current.account.role}`
+          : "/workspace";
 
     return (
       <div className="stack">
@@ -78,8 +89,8 @@ export async function AccountAuthView({
               Your current sandbox session is active. Starting a fresh sample account or submitting a return key will not replace this session while signed in; sign out first to enrol a new account or return with a key.
             </p>
             <div className="actions">
-              <Action href="/account">Open protected account page</Action>
-              <Link className="button secondary" href={`/workspace/${current.account.role}`}>
+              <Action href={"/account" + programQuery}>Open protected account page</Action>
+              <Link className="button secondary" href={workspaceHref}>
                 Open protected {current.account.role} workspace
               </Link>
               <form action={signOutAccount}>
@@ -93,8 +104,8 @@ export async function AccountAuthView({
           </section>
         ) : (
           <div className="stack">
-            <AuthDemo register={page === "register"} />
-            {page === "sign-in" && <ReturnKeySignIn />}
+            <AuthDemo register={page === "register"} program={program} />
+            {page === "sign-in" && <ReturnKeySignIn program={program} />}
           </div>
         )}
       </div>
@@ -133,11 +144,12 @@ export async function AccountAuthView({
             <input type="hidden" name="sessionId" value={current.session.sessionId} />
             <input type="hidden" name="returnTo" value="/verify-email" />
             <input type="hidden" name="next" value="/verify-phone" />
+            <input type="hidden" name="program" value={program ?? ""} />
             <button className="button" type="submit">
               Confirm sample email
             </button>
           </form>
-          <Link className="button secondary" href="/account">
+          <Link className="button secondary" href={"/account" + programQuery}>
             View account overview
           </Link>
         </div>
@@ -174,11 +186,12 @@ export async function AccountAuthView({
             <input type="hidden" name="sessionId" value={current.session.sessionId} />
             <input type="hidden" name="returnTo" value="/verify-phone" />
             <input type="hidden" name="next" value="/account" />
+            <input type="hidden" name="program" value={program ?? ""} />
             <button className="button" type="submit">
               Confirm sample phone
             </button>
           </form>
-          <Link className="button secondary" href="/account">
+          <Link className="button secondary" href={"/account" + programQuery}>
             View account overview
           </Link>
         </div>

@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowRight, CheckCircle2, XCircle } from "lucide-react";
+import { useHydrated } from "@/components/use-hydrated";
 import {
   evaluateEligibility,
   fictionalPrograms,
@@ -22,6 +23,7 @@ export function EligibilityScreener() {
 }
 
 function EligibilityScreenerInner({ initialProgram }: { initialProgram: ProgramId }) {
+  const hydrated = useHydrated();
   const [jurisdiction, setJurisdiction] = useState<ProgramId | "other">(initialProgram);
   const [householdSize, setHouseholdSize] = useState("2");
   const [monthlyIncome, setMonthlyIncome] = useState("3200");
@@ -160,7 +162,7 @@ function EligibilityScreenerInner({ initialProgram }: { initialProgram: ProgramI
           </div>
 
           <div className="actions filter-actions">
-            <button type="submit" className="button">
+            <button type="submit" className="button" disabled={!hydrated}>
               Check sample eligibility
             </button>
             <Link className="button secondary" href="/find-assistance">
@@ -233,18 +235,32 @@ function EligibilityScreenerInner({ initialProgram }: { initialProgram: ProgramI
           </ul>
 
           <p className="field-hint">
-            Reminder: This tool demonstrates prototype rules using synthetic thresholds. Only an authorized local agency can issue a real eligibility decision.
+            Reminder: This tool demonstrates prototype rules using synthetic thresholds. Only an authorized local agency can issue a real eligibility decision. To submit a sample receipt and share lease details with a landlord, create a sample account or sign in.
           </p>
 
           <div className="actions">
+            {result.canStartDraft && result.program && (
+              <>
+                <Link className="button" href={`/register?program=${result.program.id}`}>
+                  Create sample account to apply <ArrowRight size={17} aria-hidden />
+                </Link>
+                <Link
+                  className="button secondary"
+                  href={`/workspace/applicant/draft?agency=${result.program.id}`}
+                >
+                  Open protected draft (signed in)
+                </Link>
+                <Link
+                  className="button secondary"
+                  href={`/applicant/new-application?agency=${result.program.id}`}
+                >
+                  Try anonymous draft demo
+                </Link>
+              </>
+            )}
             {result.program && (
               <Link className="button secondary" href={`/program-details?program=${result.program.id}`}>
                 View {result.program.name} details
-              </Link>
-            )}
-            {result.canStartDraft && result.program && (
-              <Link className="button" href={`/applicant/new-application?agency=${result.program.id}`}>
-                Start sample draft <ArrowRight size={17} aria-hidden />
               </Link>
             )}
           </div>

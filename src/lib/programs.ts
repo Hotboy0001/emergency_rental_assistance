@@ -174,10 +174,27 @@ export const fictionalPrograms: readonly FictionalProgram[] = [
 ] as const;
 
 export type ProgramId = FictionalProgram["id"];
+export type SupportedDraftProgramId = "harbor" | "cedar" | "oakridge";
 
 export function getProgramById(id: string | null | undefined): FictionalProgram | undefined {
   if (!id) return undefined;
   return fictionalPrograms.find((program) => program.id === id);
+}
+
+/** Validates an allowlisted query or form programme slug that supports protected drafts. */
+export function getSupportedDraftProgramId(
+  value: unknown
+): SupportedDraftProgramId | undefined {
+  if (typeof value !== "string") return undefined;
+  const program = getProgramById(value);
+  if (
+    !program ||
+    !program.draftSupported ||
+    (program.id !== "harbor" && program.id !== "cedar" && program.id !== "oakridge")
+  ) {
+    return undefined;
+  }
+  return program.id;
 }
 
 export function getStates(): { code: string; name: string }[] {

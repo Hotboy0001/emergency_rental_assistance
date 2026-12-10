@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowRight, MapPin, Search } from "lucide-react";
+import { useHydrated } from "@/components/use-hydrated";
 import {
   fictionalPrograms,
   filterPrograms,
@@ -44,6 +45,7 @@ function ProgramDirectoryInner({
   initialCounty: string;
   initialZip: string;
 }) {
+  const hydrated = useHydrated();
   const [stateInput, setStateInput] = useState(initialState);
   const [countyInput, setCountyInput] = useState(initialCounty);
   const [zipInput, setZipInput] = useState(initialZip);
@@ -172,11 +174,11 @@ function ProgramDirectoryInner({
           </div>
 
           <div className="actions filter-actions">
-            <button type="submit" className="button">
+            <button type="submit" className="button" disabled={!hydrated}>
               <Search size={17} aria-hidden />
               Search programmes
             </button>
-            <button type="button" className="button secondary" onClick={handleReset}>
+            <button type="button" className="button secondary" disabled={!hydrated} onClick={handleReset}>
               Clear filters
             </button>
           </div>

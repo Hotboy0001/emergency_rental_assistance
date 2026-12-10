@@ -2,12 +2,19 @@ import { cookies } from "next/headers";
 import Link from "next/link";
 import { forbidden, redirect } from "next/navigation";
 import { agencies } from "@/features/drafts/config";
+import { getProgramById, type SupportedDraftProgramId } from "@/lib/programs";
 import {
   signOutAccount,
   toggleApplicantWorkspaceTour,
   toggleLandlordWorkspaceTour,
 } from "./actions";
-import { accountCookie, accountPresets, type AccountRole } from "./config";
+import {
+  accountCookie,
+  accountPresets,
+  landlordResponseNotePresets,
+  type AccountRole,
+} from "./config";
+import { CopyIdButton } from "./copy-id-button";
 import { requireSandboxRole } from "./session";
 import { accountStore } from "./store";
 
@@ -69,9 +76,11 @@ const workspaceSpecs: Record<
 export async function ProtectedWorkspaceView({
   role,
   notice,
+  requestedProgram,
 }: {
   role: AccountRole;
   notice?: string;
+  requestedProgram?: SupportedDraftProgramId;
 }) {
   await requireSandboxRole(role);
   const token = (await cookies()).get(accountCookie)?.value ?? "";
@@ -140,6 +149,9 @@ export async function ProtectedWorkspaceView({
             <dt>Server-generated account ID</dt>
             <dd>
               <code data-testid={`${role}-account-id`}>{account.id}</code>
+              {role === "landlord" && (
+                <CopyIdButton value={account.id} label="Copy landlord ID" />
+              )}
             </dd>
           </div>
           <div>
@@ -234,20 +246,44 @@ export async function ProtectedWorkspaceView({
             public demo draft workspace.
           </p>
           {applicantDraft.draft?.status === "submitted" && applicantLandlordRequest?.ok && (
-            <p className="field-hint">
-              <strong>Landlord request:</strong>{" "}
-              <span data-testid="workspace-landlord-request-status">
-                {applicantLandlordRequest.request
-                  ? applicantLandlordRequest.request.status === "confirmed"
-                    ? "Confirmed by landlord"
-                    : applicantLandlordRequest.request.status === "discrepancy"
-                      ? "Discrepancy flagged by landlord"
-                      : "Pending landlord review"
-                  : applicantLandlordRequest.history.some((item) => item.status === "withdrawn")
-                    ? "Withdrawn (ready to resend)"
-                    : "Not shared with landlord"}
-              </span>
-            </p>
+            <div className="stack">
+              <div className="split">
+                <strong>Landlord verification</strong>
+                <span
+                  className={`badge ${
+                    applicantLandlordRequest.request?.status === "confirmed"
+                      ? "status-open"
+                      : applicantLandlordRequest.request?.status === "discrepancy"
+                        ? "status-closed"
+                        : applicantLandlordRequest.request?.status === "pending"
+                          ? "status-limited"
+                          : "status-waitlist"
+                  }`}
+                  data-testid="workspace-landlord-request-status"
+                >
+                  {applicantLandlordRequest.request
+                    ? applicantLandlordRequest.request.status === "confirmed"
+                      ? "Confirmed by landlord"
+                      : applicantLandlordRequest.request.status === "discrepancy"
+                        ? "Discrepancy flagged by landlord"
+                        : "Pending landlord review"
+                    : applicantLandlordRequest.history.some((item) => item.status === "withdrawn")
+                      ? "Withdrawn (ready to resend)"
+                      : "Not shared with landlord"}
+                </span>
+              </div>
+              {applicantLandlordRequest.request &&
+                applicantLandlordRequest.request.status !== "pending" && (
+                  <p className="field-hint">
+                    Landlord note:{" "}
+                    {
+                      landlordResponseNotePresets[
+                        applicantLandlordRequest.request.landlordNotePreset
+                      ].label
+                    }
+                  </p>
+                )}
+            </div>
           )}
           <div className="actions">
             {applicantDraft.draft?.status === "submitted" ? (
@@ -264,7 +300,20 @@ export async function ProtectedWorkspaceView({
               </>
             ) : (
               <>
-                <Link className="button" href="/workspace/applicant/draft">
+                {!applicantDraft.draft && requestedProgram && (
+                  <p className="field-hint">
+                    Preselected fictional programme for a new draft:{" "}
+                    <strong>{getProgramById(requestedProgram)?.name}</strong>.
+                  </p>
+                )}
+                <Link
+                  className="button"
+                  href={
+                    !applicantDraft.draft && requestedProgram
+                      ? `/workspace/applicant/draft?agency=${requestedProgram}`
+                      : "/workspace/applicant/draft"
+                  }
+                >
                   Open protected draft workspace
                 </Link>
                 {applicantDraft.draft && (

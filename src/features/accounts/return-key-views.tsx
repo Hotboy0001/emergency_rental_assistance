@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import type { SupportedDraftProgramId } from "@/lib/programs";
 import {
   issueSandboxReturnKey,
   returnWithSandboxKey,
@@ -67,7 +68,7 @@ export function ReturnKeyIssuer({
   );
 }
 
-export function ReturnKeySignIn() {
+export function ReturnKeySignIn({ program }: { program?: SupportedDraftProgramId }) {
   const [state, action, pending] = useActionState(returnWithSandboxKey, initialSignInState);
 
   return (
@@ -84,6 +85,7 @@ export function ReturnKeySignIn() {
       )}
 
       <form className="stack" action={action}>
+        <input type="hidden" name="program" value={program ?? ""} />
         <div className="draft-field">
           <label htmlFor="sandbox-return-key">Sandbox return key</label>
           <input

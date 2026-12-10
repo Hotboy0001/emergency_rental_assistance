@@ -10,7 +10,11 @@ import {
   type Agency,
 } from "@/features/drafts/config";
 import { draftMessages } from "@/features/drafts/messages";
-import { fictionalPrograms, getProgramById } from "@/lib/programs";
+import {
+  fictionalPrograms,
+  getProgramById,
+  getSupportedDraftProgramId,
+} from "@/lib/programs";
 import {
   attachApplicantAccountDocument,
   removeApplicantAccountDocument,
@@ -71,8 +75,7 @@ export async function ApplicantDraftView({
   const { account, session, draft, completionPercent } = result;
   const preset = accountPresets[account.presetId];
   const noticeText = notice && Object.hasOwn(noticeMessages, notice) ? noticeMessages[notice] : "";
-  const preselectedAgency =
-    agency && supportedPrograms.some((program) => program.id === agency) ? agency : "harbor";
+  const preselectedAgency = getSupportedDraftProgramId(agency) ?? "harbor";
   const activePolicy = draft ? agencies[draft.agency] : undefined;
   const activeProgram = draft ? getProgramById(draft.agency) : undefined;
   const agencyDocuments = draft ? listSampleDraftDocuments(draft.agency) : [];
@@ -103,9 +106,11 @@ export async function ApplicantDraftView({
       <div className="notice-banner" role="note">
         <strong>Synthetic account-scoped draft only:</strong> This protected draft is stored in SQLite
         for your signed-in applicant account (<code>{account.id}</code>) and scoped on the server to
-        the chosen fictional agency. Submission, document uploads, and live agency services are deferred;
-        profile completion and simulated identity scores remain separate from programme eligibility, and
-        anonymous browser drafts (<code>hb_draft_session</code>) remain separate.
+        the chosen fictional agency. Attach optional built-in sample documents below, save your
+        draft, and continue to Review &amp; simulated submit (real file uploads and live agency
+        services remain deferred). Profile completion and simulated identity scores stay separate
+        from programme eligibility, and anonymous browser drafts (<code>hb_draft_session</code>) stay
+        separate.
       </div>
 
       {!draft || !activePolicy || !activeProgram ? (
@@ -244,8 +249,8 @@ export async function ApplicantDraftView({
             <h2 id="account-draft-form-heading">Sample household and rent details</h2>
             <p className="field-hint">
               Save synthetic details for this fictional agency. Sign out and return with your sandbox
-              return key to resume this exact draft at any time. Submission and document uploads are outside
-              this phase.
+              return key to resume this exact draft at any time, or continue to Review &amp; simulated
+              submit once ready (real file uploads and live transmission remain deferred).
             </p>
 
             <form

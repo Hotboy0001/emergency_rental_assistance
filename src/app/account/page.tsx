@@ -12,6 +12,7 @@ import {
 import { ReturnKeyIssuer } from "@/features/accounts/return-key-views";
 import { requireSandboxAccount } from "@/features/accounts/session";
 import { accountStore } from "@/features/accounts/store";
+import { getProgramById, getSupportedDraftProgramId } from "@/lib/programs";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +37,14 @@ export default async function AccountPage({
   const params = await searchParams;
   const noticeKey = typeof params.notice === "string" ? params.notice : "";
   const noticeText = Object.hasOwn(noticeMessages, noticeKey) ? noticeMessages[noticeKey] : "";
+  const requestedProgram = getSupportedDraftProgramId(params.program ?? params.agency);
+  const selectedProgram =
+    account.role === "applicant" && requestedProgram ? getProgramById(requestedProgram) : undefined;
+  const programQuery = requestedProgram ? `?program=${requestedProgram}` : "";
+  const workspaceHref =
+    account.role === "applicant" && requestedProgram
+      ? `/workspace/applicant?program=${requestedProgram}`
+      : `/workspace/${account.role}`;
   const preset = accountPresets[account.presetId];
   const progress = accountOnboardingPercent(account);
   const expiresIso = new Date(session.expiresAt * 1000).toISOString();
@@ -65,6 +74,28 @@ export default async function AccountPage({
         <code>HttpOnly</code> account session cookie (<code>hb_account_session</code>). Account sessions remain
         separate from anonymous draft sessions (<code>hb_draft_session</code>) and do not claim or modify any draft.
       </div>
+
+      <section className="card stack">
+        <div className="split">
+          <h2>Next step: Open your protected workspace</h2>
+          <span className="badge status-open">{preset.roleLabel}</span>
+        </div>
+        <p className="field-hint">
+          {account.role === "applicant"
+            ? selectedProgram
+              ? `Go to your protected applicant workspace to start a new protected sample draft preselected for ${selectedProgram.name}, build your synthetic profile, and share lease details with a sandbox landlord.`
+              : "Go to your protected applicant workspace to build your synthetic profile, start and submit a sample rental assistance application, and share lease details with a sandbox landlord."
+            : "Go to your protected landlord workspace to copy your sandbox landlord account ID and review or respond to verification requests shared with you."}
+        </p>
+        <div className="actions">
+          <Link className="button" href={workspaceHref}>
+            Open protected {preset.roleLabel.toLowerCase()} workspace
+          </Link>
+          <Link className="button secondary" href={`/${account.role}`}>
+            Open {preset.roleLabel.toLowerCase()} demo portal
+          </Link>
+        </div>
+      </section>
 
       <section className="card stack">
         <div className="split">
@@ -125,6 +156,7 @@ export default async function AccountPage({
             <input type="hidden" name="sessionId" value={session.sessionId} />
             <input type="hidden" name="returnTo" value="/account" />
             <input type="hidden" name="next" value="/account" />
+            <input type="hidden" name="program" value={requestedProgram ?? ""} />
             <button className="button secondary" type="submit">
               Confirm sample email
             </button>
@@ -133,12 +165,13 @@ export default async function AccountPage({
             <input type="hidden" name="sessionId" value={session.sessionId} />
             <input type="hidden" name="returnTo" value="/account" />
             <input type="hidden" name="next" value="/account" />
+            <input type="hidden" name="program" value={requestedProgram ?? ""} />
             <button className="button secondary" type="submit">
               Confirm sample phone
             </button>
           </form>
-          <Link href="/verify-email">Open guided email step</Link>
-          <Link href="/verify-phone">Open guided phone step</Link>
+          <Link href={"/verify-email" + programQuery}>Open guided email step</Link>
+          <Link href={"/verify-phone" + programQuery}>Open guided phone step</Link>
         </div>
       </section>
 
@@ -164,16 +197,16 @@ export default async function AccountPage({
           </div>
         </dl>
         <div className="actions">
+          <Link className="button" href={workspaceHref}>
+            Go to {preset.roleLabel.toLowerCase()} workspace
+          </Link>
           <form action={signOutAccount}>
             <input type="hidden" name="sessionId" value={session.sessionId} />
             <input type="hidden" name="returnTo" value="/account" />
-            <button className="button" type="submit">
+            <button className="button secondary" type="submit">
               Sign out
             </button>
           </form>
-          <Link className="button secondary" href={`/workspace/${account.role}`}>
-            Open protected {preset.roleLabel.toLowerCase()} workspace
-          </Link>
           <Link className="button secondary" href={`/${account.role}`}>
             Open {preset.roleLabel.toLowerCase()} demo portal
           </Link>

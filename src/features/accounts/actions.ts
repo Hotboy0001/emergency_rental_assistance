@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { forbidden, redirect } from "next/navigation";
+import { getSupportedDraftProgramId } from "@/lib/programs";
 import {
   accountCookie,
   accountSessionLifetime,
@@ -52,18 +53,20 @@ function allowlistedNextPath(value: unknown, fallback: SafeAccountPath): SafeAcc
 
 export async function enrollSandboxAccount(formData: FormData) {
   const mode = formData.get("mode") === "register" ? "register" : "sign-in";
+  const requestedProgram = getSupportedDraftProgramId(formData.get("program"));
+  const programQuery = requestedProgram ? `&program=${requestedProgram}` : "";
   const jar = await cookies();
   const existingToken = jar.get(accountCookie)?.value;
 
   // Prevent a new enrolment from silently replacing an active account session.
   if (existingToken && accountStore().resolveSession(existingToken)) {
-    redirect(`/${mode}?reason=active-session`);
+    redirect(`/${mode}?reason=active-session${programQuery}`);
   }
 
   const preset = formData.get("preset");
   const provider = formData.get("provider");
   if (!isAccountPreset(preset) || !isAuthProvider(provider)) {
-    redirect(`/${mode}?reason=invalid`);
+    redirect(`/${mode}?reason=invalid${programQuery}`);
   }
 
   const enrolled = accountStore().enroll(preset, provider);
@@ -77,9 +80,9 @@ export async function enrollSandboxAccount(formData: FormData) {
   });
 
   if (mode === "register") {
-    redirect("/verify-email?notice=enrolled");
+    redirect(`/verify-email?notice=enrolled${programQuery}`);
   }
-  redirect("/account?notice=signed-in");
+  redirect(`/account?notice=signed-in${programQuery}`);
 }
 
 export type ReturnKeyIssueState =
@@ -120,12 +123,14 @@ export async function returnWithSandboxKey(
   _prevState: ReturnKeySignInState,
   formData: FormData
 ): Promise<ReturnKeySignInState> {
+  const requestedProgram = getSupportedDraftProgramId(formData.get("program"));
+  const programQuery = requestedProgram ? `&program=${requestedProgram}` : "";
   const jar = await cookies();
   const existingToken = jar.get(accountCookie)?.value;
 
   // Never replace an active session or consume a return key when already signed in.
   if (existingToken && accountStore().resolveSession(existingToken)) {
-    redirect("/sign-in?reason=active-session");
+    redirect(`/sign-in?reason=active-session${programQuery}`);
   }
 
   const outcome = accountStore().consumeReturnKey(formData.get("returnKey"));
@@ -144,7 +149,7 @@ export async function returnWithSandboxKey(
     maxAge: accountSessionLifetime,
   });
 
-  redirect("/account?notice=returned");
+  redirect(`/account?notice=returned${programQuery}`);
 }
 
 export async function confirmSampleEmail(formData: FormData) {
@@ -153,6 +158,8 @@ export async function confirmSampleEmail(formData: FormData) {
   const expectedSessionId = formData.get("sessionId");
   const target = allowlistedNextPath(formData.get("next"), "/verify-phone");
   const returnPath = allowlistedNextPath(formData.get("returnTo"), "/verify-email");
+  const requestedProgram = getSupportedDraftProgramId(formData.get("program"));
+  const programQuery = requestedProgram ? `&program=${requestedProgram}` : "";
 
   const outcome = accountStore().confirmEmail(token, expectedSessionId);
   if (!outcome.ok) {
@@ -161,11 +168,11 @@ export async function confirmSampleEmail(formData: FormData) {
       redirect("/sign-in?reason=signin-required");
     }
     // Stale or invalid session binding: preserve current session, account state, and cookie.
-    redirect(`${returnPath}?notice=stale-session`);
+    redirect(`${returnPath}?notice=stale-session${programQuery}`);
   }
 
   const notice = outcome.alreadyVerified ? "email-already-verified" : "email-verified";
-  redirect(`${target}?notice=${notice}`);
+  redirect(`${target}?notice=${notice}${programQuery}`);
 }
 
 export async function confirmSamplePhone(formData: FormData) {
@@ -174,6 +181,8 @@ export async function confirmSamplePhone(formData: FormData) {
   const expectedSessionId = formData.get("sessionId");
   const target = allowlistedNextPath(formData.get("next"), "/account");
   const returnPath = allowlistedNextPath(formData.get("returnTo"), "/verify-phone");
+  const requestedProgram = getSupportedDraftProgramId(formData.get("program"));
+  const programQuery = requestedProgram ? `&program=${requestedProgram}` : "";
 
   const outcome = accountStore().confirmPhone(token, expectedSessionId);
   if (!outcome.ok) {
@@ -182,11 +191,11 @@ export async function confirmSamplePhone(formData: FormData) {
       redirect("/sign-in?reason=signin-required");
     }
     // Stale or invalid session binding: preserve current session, account state, and cookie.
-    redirect(`${returnPath}?notice=stale-session`);
+    redirect(`${returnPath}?notice=stale-session${programQuery}`);
   }
 
   const notice = outcome.alreadyVerified ? "phone-already-verified" : "phone-verified";
-  redirect(`${target}?notice=${notice}`);
+  redirect(`${target}?notice=${notice}${programQuery}`);
 }
 
 export async function revokeAccountSession(formData: FormData) {

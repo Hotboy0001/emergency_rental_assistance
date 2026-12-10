@@ -11,7 +11,7 @@ Local checkpoints cover sandbox accounts, workspaces, applicant profiles, simula
 | 3 | Authentication and account onboarding | Phases 3A, 3B and 3C independently verified. Subsequent milestones pending |
 | 4 | Profile completion and simulated identity verification | Phases 4A and 4B independently verified. Hosted provider integration remains planned |
 | 5 | Complete rental assistance applications and supporting documents | Phases 5A–5C independently verified and checkpointed |
-| 6 | Landlord portal | Phases 6A and 6B independently verified and checkpointed. Usability pass next |
+| 6 | Landlord portal | Phases 6A and 6B and the usability pass independently verified and checkpointed. Demo readiness next |
 | 7 | Customer support operations | Planned |
 | 8 | Agency administration | Planned |
 | 9 | Multi-agency infrastructure | Planned |

@@ -74,6 +74,12 @@ export async function LandlordRequestsListView() {
         <span className="badge">{preset.roleLabel}</span>
       </div>
 
+      <div>
+        <Link className="button secondary compact" href="/workspace/landlord">
+          Back to landlord workspace
+        </Link>
+      </div>
+
       <div className="notice-banner" role="note">
         <strong>Scoped synthetic view only:</strong> Showing verification requests addressed solely
         to your landlord account (<code>{account.id}</code>). Only sample lease and past-due arrears
@@ -195,6 +201,12 @@ export async function LandlordRequestDetailView({
           <h1>Sample lease and arrears verification</h1>
         </div>
         <span className="badge">{preset.roleLabel}</span>
+      </div>
+
+      <div>
+        <Link className="button secondary compact" href="/workspace/landlord/requests">
+          Back to request list
+        </Link>
       </div>
 
       {noticeEntry && (

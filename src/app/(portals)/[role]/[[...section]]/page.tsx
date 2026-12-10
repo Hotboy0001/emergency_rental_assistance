@@ -11,7 +11,14 @@ import { agencies, draftCompletion } from "@/features/drafts/config";
 import { draftCookie } from "@/features/drafts/messages";
 import { draftStore } from "@/features/drafts/store";
 import { DraftWorkspace } from "@/features/drafts/workspace";
-import { applicationStatuses, applicationSteps, hasKey, roles, slug } from "@/lib/catalog";
+import {
+  applicationStatuses,
+  applicationSteps,
+  hasKey,
+  roles,
+  slug,
+} from "@/lib/catalog";
+import { getSupportedDraftProgramId } from "@/lib/programs";
 
 const examples = {
   landlord: ["Tenant assistance requests", "One sample request is awaiting a rent confirmation.", "tenant-assistance-requests"],
@@ -106,7 +113,8 @@ export default async function PortalPage({
     const query = await searchParams;
     const reason = typeof query.reason === "string" ? query.reason : undefined;
     const notice = typeof query.notice === "string" ? query.notice : undefined;
-    return <PublicPage page={role} reason={reason} notice={notice} />;
+    const program = getSupportedDraftProgramId(query.program ?? query.agency);
+    return <PublicPage page={role} reason={reason} notice={notice} program={program} />;
   }
   const portal = roles[role];
   const active = section[0] ?? "overview";

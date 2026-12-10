@@ -7,6 +7,7 @@ import { ProgramDirectory } from "@/components/program-discovery";
 import { Action } from "@/components/ui";
 import { AccountAuthView } from "@/features/accounts/auth-views";
 import { authPages, hasKey, publicPages, roles } from "@/lib/catalog";
+import type { SupportedDraftProgramId } from "@/lib/programs";
 
 const protectedAuthPages = new Set(["verify-email", "verify-phone", "sessions"]);
 
@@ -28,10 +29,12 @@ export function PublicPage({
   page,
   reason,
   notice,
+  program,
 }: {
   page: string;
   reason?: string;
   notice?: string;
+  program?: SupportedDraftProgramId;
 }) {
   if (page === "demo-portals") {
     return (
@@ -67,6 +70,7 @@ export function PublicPage({
               page={page as "sign-in" | "register" | "verify-email" | "verify-phone" | "sessions"}
               reason={reason}
               notice={notice}
+              program={program}
             />
           </Suspense>
         )}
@@ -130,10 +134,10 @@ export function PublicPage({
             <Link href="/eligibility">Check preliminary sample eligibility against fictional agency policies</Link>
           </li>
           <li>
-            <Link href="/applicant/new-application">Create and save a synthetic draft application</Link>
+            <Link href="/register">Create a sample account</Link> to save, submit, and share a protected sample application (or <Link href="/applicant/new-application">try the separate anonymous draft demo</Link>)
           </li>
           <li>
-            <Link href="/applicant/my-applications">Track sample status updates in the applicant workspace</Link>
+            <Link href="/workspace">Open your protected sandbox workspace</Link> to submit your application, share lease details with a sandbox landlord, and check landlord responses (or <Link href="/applicant/my-applications">view public demo status</Link>)
           </li>
         </ol>
       )}

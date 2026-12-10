@@ -4,6 +4,7 @@ import {
   filterPrograms,
   getCounties,
   getStates,
+  getSupportedDraftProgramId,
   parseScreeningFormValues,
   validateZipInput,
 } from "../../src/lib/programs";
@@ -130,5 +131,17 @@ describe("preliminary eligibility demonstration screener", () => {
       arrearsAmount: 2000,
     });
     expect(outsideArea.outcome).toBe("ineligible");
+  });
+
+  it("allowlists only draft-supported fictional programmes for URL/form handoffs", () => {
+    expect(getSupportedDraftProgramId("harbor")).toBe("harbor");
+    expect(getSupportedDraftProgramId("cedar")).toBe("cedar");
+    expect(getSupportedDraftProgramId("oakridge")).toBe("oakridge");
+    expect(getSupportedDraftProgramId("mesa")).toBeUndefined();
+    expect(getSupportedDraftProgramId("bayview")).toBeUndefined();
+    expect(getSupportedDraftProgramId("other")).toBeUndefined();
+    expect(getSupportedDraftProgramId("")).toBeUndefined();
+    expect(getSupportedDraftProgramId("https://evil.example")).toBeUndefined();
+    expect(getSupportedDraftProgramId(null)).toBeUndefined();
   });
 });

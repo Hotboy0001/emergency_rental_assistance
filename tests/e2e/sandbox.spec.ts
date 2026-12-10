@@ -2760,3 +2760,216 @@ test("protected sandbox landlord requests support pending withdrawal, deny previ
     await landlord2Context.close();
   }
 });
+
+test("first-time user journey works cleanly across mobile (390x844) and desktop (1280x800) with clear next steps, no overflow, and accessible targets", async ({
+  browser,
+  page,
+}) => {
+  test.setTimeout(180_000);
+
+  for (const vp of [
+    { name: "mobile", width: 390, height: 844 },
+    { name: "desktop", width: 1280, height: 800 },
+  ]) {
+    const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
+    const landlordCtx = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
+    const appPage = await context.newPage();
+    const llPage = await landlordCtx.newPage();
+
+    try {
+      // 1. Homepage FAQ touch target >= 44px & no horizontal overflow
+      await appPage.goto("/");
+      expect(
+        await appPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+      ).toBe(true);
+      const summaryBox = await appPage
+        .locator("summary", { hasText: "Do I need an account to browse?" })
+        .boundingBox();
+      expect(summaryBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+
+      // 2. Homepage -> Find assistance -> Programme details -> Eligibility -> Account creation CTA
+      await appPage.getByRole("link", { name: "Find assistance" }).first().click();
+      await expect(appPage).toHaveURL(/\/find-assistance/);
+      await appPage.getByRole("link", { name: "Programme details" }).first().click();
+      await expect(appPage).toHaveURL(/\/program-details/);
+      await appPage.getByRole("link", { name: /Check preliminary eligibility/i }).click();
+      await expect(appPage).toHaveURL(/\/eligibility\?program=/);
+
+      await appPage.getByRole("button", { name: "Check sample eligibility" }).click();
+      await expect(
+        appPage.getByRole("heading", { name: /Preliminary demonstration match/ })
+      ).toBeVisible();
+      await expect(appPage).toHaveURL(/\/eligibility\?program=harbor/);
+      await appPage.getByRole("link", { name: "Create sample account to apply" }).click();
+      await expect(appPage).toHaveURL(/\/register/);
+
+      // 3. Account enrolment -> verify email -> verify phone -> /account prominent workspace next step
+      await expect(appPage.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+      await appPage.getByRole("button", { name: "Continue past demo check" }).click();
+      await appPage.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+      await appPage.getByRole("button", { name: "Google · Demo" }).click();
+      await appPage.getByRole("button", { name: "Create fresh sample account" }).click();
+      await expect(appPage).toHaveURL(/\/verify-email/);
+      await appPage.getByRole("button", { name: "Confirm sample email" }).click();
+      await expect(appPage).toHaveURL(/\/verify-phone/);
+      await appPage.getByRole("button", { name: "Confirm sample phone" }).click();
+      await expect(appPage).toHaveURL(/\/account/);
+      await expect(
+        appPage.getByRole("heading", { name: "Next step: Open your protected workspace" })
+      ).toBeVisible();
+      await appPage.getByRole("link", { name: "Open protected applicant workspace" }).first().click();
+      await expect(appPage).toHaveURL(/\/workspace\/applicant/);
+
+      // 4. Draft -> Save -> Review -> Submit
+      await appPage.getByRole("link", { name: "Open protected draft workspace" }).click();
+      await appPage.getByLabel("Supported fictional programme", { exact: true }).selectOption("harbor");
+      await appPage.getByRole("button", { name: "Start protected sample draft" }).click();
+      await expect(appPage).toHaveURL(/notice=started/);
+      await expect(appPage.getByText(/Submission and document uploads are outside this phase/)).toHaveCount(0);
+
+      await appPage.getByLabel("Months of outstanding rent").selectOption("3");
+      await appPage.getByLabel("Reason for requesting help").selectOption("lost-income");
+      await appPage.getByLabel("Sample household size").selectOption("2");
+      await appPage.getByLabel("Synthetic monthly household income").selectOption("under-2000");
+      await appPage.getByLabel("Sample past-due rent balance (USD, 0–25,000)").fill("2400");
+      await appPage.getByLabel("Synthetic applicant profile preset").selectOption("avery-morgan");
+      await appPage.getByLabel("Synthetic landlord / property preset").selectOption("harbor-oak");
+      await appPage.getByRole("button", { name: "Save protected draft" }).click();
+      await expect(appPage).toHaveURL(/notice=saved/);
+
+      await appPage.getByRole("link", { name: "Review & simulated submit" }).click();
+      await appPage
+        .getByLabel("I understand this is a synthetic prototype draft and not a real assistance application.")
+        .check();
+      await appPage.getByRole("button", { name: "Submit sample application (Demo)" }).click();
+      await expect(appPage).toHaveURL(/\/workspace\/applicant\/draft\/receipt/);
+
+      // 5. Enrol landlord -> Copy landlord ID control present -> Share -> Landlord respond
+      await llPage.goto("/register");
+      await expect(llPage.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+      await llPage.getByRole("button", { name: "Continue past demo check" }).click();
+      await llPage.getByLabel("Synthetic account preset").selectOption("taylor-chen");
+      await llPage.getByRole("button", { name: "Email and password · Demo" }).click();
+      await llPage.getByRole("button", { name: "Create fresh sample account" }).click();
+      await expect(llPage).toHaveURL(/\/verify-email/);
+      await llPage.getByRole("button", { name: "Confirm sample email" }).click();
+      await expect(llPage).toHaveURL(/\/verify-phone/);
+      await llPage.getByRole("button", { name: "Confirm sample phone" }).click();
+      await expect(llPage).toHaveURL(/\/account/);
+      await llPage.getByRole("link", { name: "Open protected landlord workspace" }).first().click();
+      await expect(llPage.getByRole("button", { name: "Copy landlord ID" })).toBeVisible();
+      const landlordId = (await llPage.getByTestId("landlord-account-id").textContent())?.trim() ?? "";
+
+      await appPage.getByLabel("Target sandbox landlord account ID").fill(landlordId);
+      await appPage.getByRole("button", { name: "Share with sandbox landlord" }).click();
+      await expect(appPage).toHaveURL(/notice=shared/);
+
+      await llPage.goto("/workspace/landlord/requests");
+      await expect(llPage.getByRole("link", { name: "Back to landlord workspace" })).toBeVisible();
+      await llPage.getByRole("link", { name: "Review request" }).first().click();
+      await expect(llPage.getByRole("link", { name: "Back to request list" }).first()).toBeVisible();
+      await llPage.getByLabel("Synthetic response note").selectOption("confirmed-ledger-match");
+      await llPage.getByRole("button", { name: "Save verification decision" }).click();
+      await expect(llPage).toHaveURL(/notice=confirmed/);
+
+      // 6. Applicant checks workspace & receipt for response and note
+      await appPage.goto("/workspace/applicant");
+      await expect(appPage.getByTestId("workspace-landlord-request-status")).toHaveText("Confirmed by landlord");
+      await expect(appPage.getByText(/Past-due rent balance and unit lease details match landlord sample ledger/)).toBeVisible();
+      expect(
+        await appPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+      ).toBe(true);
+    } finally {
+      await context.close();
+      await landlordCtx.close();
+    }
+  }
+  void page;
+});
+
+test("programme handoff from Cedar City details and eligibility preselects protected draft without touching the dropdown, preserves existing drafts, and keeps harbor default", async ({
+  browser,
+  page,
+}) => {
+  test.setTimeout(180_000);
+
+  // 1. Check /eligibility?program=cedar emits ?program=cedar link to /register
+  await page.goto("/eligibility?program=cedar");
+  await page.getByLabel("Sample monthly gross income (USD)").fill("2400");
+  await page.getByRole("button", { name: "Check sample eligibility" }).click();
+  await expect(page.getByRole("link", { name: "Create sample account to apply" })).toHaveAttribute(
+    "href",
+    "/register?program=cedar"
+  );
+
+  // 2. Start from Cedar City on programme details -> registration -> verification -> account -> workspace -> draft
+  await page.goto("/program-details?program=cedar");
+  await page.getByRole("link", { name: "Create sample account to apply" }).click();
+  await expect(page).toHaveURL(/\/register\?program=cedar/);
+  await expect(page.getByText(/Cedar City Housing Relief Fund/)).toBeVisible();
+
+  await expect(page.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+  await page.getByRole("button", { name: "Google · Demo" }).click();
+  await page.getByRole("button", { name: "Create fresh sample account" }).click();
+
+  await expect(page).toHaveURL(/\/verify-email\?notice=enrolled&program=cedar/);
+  await page.getByRole("button", { name: "Confirm sample email" }).click();
+  await expect(page).toHaveURL(/\/verify-phone\?notice=email-verified&program=cedar/);
+  await page.getByRole("button", { name: "Confirm sample phone" }).click();
+  await expect(page).toHaveURL(/\/account\?notice=phone-verified&program=cedar/);
+
+  await page.getByRole("link", { name: "Open protected applicant workspace" }).first().click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\?program=cedar/);
+  await page.getByRole("link", { name: "Open protected draft workspace" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft\?agency=cedar/);
+
+  // Selected programme must already be Cedar City BEFORE touching the dropdown
+  const agencySelect = page.getByLabel("Supported fictional programme", { exact: true });
+  await expect(agencySelect).toHaveValue("cedar");
+  await page.getByRole("button", { name: "Start protected sample draft" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft\?notice=started/);
+  await expect(page.getByTestId("account-draft-agency")).toHaveText("Cedar City");
+
+  // 3. Existing draft is preserved even if visiting another programme handoff while signed in
+  await page.goto("/program-details?program=oakridge");
+  await page.getByRole("link", { name: "Create sample account to apply" }).click();
+  await expect(page).toHaveURL(/\/register\?program=oakridge/);
+  await page.getByRole("link", { name: "Open protected applicant workspace" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\?program=oakridge/);
+  await page.getByRole("link", { name: "Open protected draft workspace" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/draft$/);
+  await expect(page.getByTestId("account-draft-agency")).toHaveText("Cedar City");
+
+  await page.goto("/workspace/applicant/draft?agency=oakridge");
+  await expect(page.getByTestId("account-draft-agency")).toHaveText("Cedar City");
+
+  // 4. Direct visit or unsupported programme keeps the normal Harbor default
+  const directCtx = await browser.newContext();
+  const directPage = await directCtx.newPage();
+  try {
+    await directPage.goto("/register?program=mesa");
+    await expect(directPage).toHaveURL(/\/register\?program=mesa/);
+    await expect(directPage.getByText(/Selected sample programme:/)).toHaveCount(0);
+    await expect(directPage.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
+    await directPage.getByRole("button", { name: "Continue past demo check" }).click();
+    await directPage.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+    await directPage.getByRole("button", { name: "Google · Demo" }).click();
+    await directPage.getByRole("button", { name: "Create fresh sample account" }).click();
+    await expect(directPage).toHaveURL(/\/verify-email\?notice=enrolled$/);
+    await directPage.getByRole("button", { name: "Confirm sample email" }).click();
+    await expect(directPage).toHaveURL(/\/verify-phone\?notice=email-verified$/);
+    await directPage.getByRole("button", { name: "Confirm sample phone" }).click();
+    await expect(directPage).toHaveURL(/\/account\?notice=phone-verified$/);
+    await directPage.getByRole("link", { name: "Open protected applicant workspace" }).first().click();
+    await expect(directPage).toHaveURL(/\/workspace\/applicant$/);
+    await directPage.getByRole("link", { name: "Open protected draft workspace" }).click();
+    await expect(directPage).toHaveURL(/\/workspace\/applicant\/draft$/);
+    await expect(
+      directPage.getByLabel("Supported fictional programme", { exact: true })
+    ).toHaveValue("harbor");
+  } finally {
+    await directCtx.close();
+  }
+});
