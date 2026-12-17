@@ -14,7 +14,7 @@ The prototype now includes public discovery and screening, server-backed synthet
 
 ## Next assignment
 
-1. **Synthetic demo readiness**. Run the production build with fresh synthetic data, fix any remaining issues that interfere with the core journey, and prepare short instructions for a first-time tester. Report whether the build is ready for owner approval to publish.
+1. **Owner review of the synthetic demo**. The local production preview serves the checkpoint following `a7b76fe`. Follow the [tester walkthrough](DEMO_WALKTHROUGH.md) to reproduce the journey. Public hosting is a separate owner decision.
 2. **Later milestones (only when authorized)**:
    - Decide whether a user-initiated anonymous-draft claim flow into `account_application_drafts` is wanted, or continue keeping `hb_account_session` and `hb_draft_session` permanently separate.
    - Plan authorized external OAuth/Login.gov, password & key-loss/account recovery, hosted identity proofing, document uploads, and PostgreSQL/Prisma migration.

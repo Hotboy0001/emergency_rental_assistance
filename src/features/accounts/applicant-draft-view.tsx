@@ -25,6 +25,7 @@ import {
 import {
   AccountDraftSummaryCard,
   AccountReceiptCard,
+  ApplicantLandlordStatusCard,
   RelatedProtectedDraftLinks,
 } from "./applicant-draft-summary";
 import { accountCookie, accountPresets, listSampleDraftDocuments } from "./config";
@@ -73,6 +74,10 @@ export async function ApplicantDraftView({
   }
 
   const { account, session, draft, completionPercent } = result;
+  const landlordRequestRes =
+    draft?.status === "submitted"
+      ? accountStore().getApplicantLandlordRequest(token, draft.id)
+      : undefined;
   const preset = accountPresets[account.presetId];
   const noticeText = notice && Object.hasOwn(noticeMessages, notice) ? noticeMessages[notice] : "";
   const preselectedAgency = getSupportedDraftProgramId(agency) ?? "harbor";
@@ -144,7 +149,7 @@ export async function ApplicantDraftView({
               >
                 {supportedPrograms.map((program) => (
                   <option key={program.id} value={program.id}>
-                    {program.name} — {agencies[program.id].name} (up to {program.maxMonths} months)
+                    {agencies[program.id].name} (up to {program.maxMonths} mo)
                   </option>
                 ))}
               </select>
@@ -166,6 +171,14 @@ export async function ApplicantDraftView({
             and is locked for editing. Reopen your confirmation receipt or summary below.
           </div>
           <AccountReceiptCard account={account} receipt={draft} />
+          {landlordRequestRes?.ok && (
+            <ApplicantLandlordStatusCard
+              draftId={draft.id}
+              request={landlordRequestRes.request}
+              history={landlordRequestRes.history}
+              testIdPrefix="submitted-draft"
+            />
+          )}
           <AccountDraftSummaryCard
             account={account}
             draft={draft}

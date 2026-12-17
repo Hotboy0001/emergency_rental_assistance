@@ -7,6 +7,7 @@ import { submitApplicantAccountDraft } from "./actions";
 import {
   AccountDraftSummaryCard,
   AccountReceiptCard,
+  ApplicantLandlordStatusCard,
   missingDraftFieldLabels,
   RelatedProtectedDraftLinks,
 } from "./applicant-draft-summary";
@@ -39,6 +40,10 @@ export async function ApplicantDraftReviewView({ notice }: { notice?: string }) 
   }
 
   const { account, session, draft, completionPercent } = result;
+  const landlordRequestRes =
+    draft?.status === "submitted"
+      ? accountStore().getApplicantLandlordRequest(token, draft.id)
+      : undefined;
   const preset = accountPresets[account.presetId];
   const noticeText = notice && Object.hasOwn(noticeMessages, notice) ? noticeMessages[notice] : "";
   const missingFields = draft ? missingDraftFieldLabels(draft) : [];
@@ -84,6 +89,14 @@ export async function ApplicantDraftReviewView({ notice }: { notice?: string }) 
       ) : draft.status === "submitted" ? (
         <div className="stack">
           <AccountReceiptCard account={account} receipt={draft} />
+          {landlordRequestRes?.ok && (
+            <ApplicantLandlordStatusCard
+              draftId={draft.id}
+              request={landlordRequestRes.request}
+              history={landlordRequestRes.history}
+              testIdPrefix="submitted-review"
+            />
+          )}
           <AccountDraftSummaryCard
             account={account}
             draft={draft}

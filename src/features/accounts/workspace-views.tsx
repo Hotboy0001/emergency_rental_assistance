@@ -8,10 +8,10 @@ import {
   toggleApplicantWorkspaceTour,
   toggleLandlordWorkspaceTour,
 } from "./actions";
+import { describeApplicantLandlordStatus } from "./applicant-draft-summary";
 import {
   accountCookie,
   accountPresets,
-  landlordResponseNotePresets,
   type AccountRole,
 } from "./config";
 import { CopyIdButton } from "./copy-id-button";
@@ -107,6 +107,13 @@ export async function ProtectedWorkspaceView({
   const spec = workspaceSpecs[role];
   const preset = accountPresets[account.presetId];
   const noticeText = notice && Object.hasOwn(noticeMessages, notice) ? noticeMessages[notice] : "";
+  const applicantLandlordSummary =
+    applicantLandlordRequest?.ok
+      ? describeApplicantLandlordStatus(
+          applicantLandlordRequest.request,
+          applicantLandlordRequest.history
+        )
+      : undefined;
 
   return (
     <div className="container narrow page stack">
@@ -126,6 +133,23 @@ export async function ProtectedWorkspaceView({
           {noticeText}
         </div>
       )}
+
+      {role === "applicant" &&
+        applicantDraft?.ok &&
+        applicantDraft.draft?.status === "submitted" &&
+        applicantLandlordSummary?.hasResponded && (
+          <div
+            className={applicantLandlordSummary.isDiscrepancy ? "alert-banner" : "status-banner"}
+            role="status"
+            data-testid="workspace-landlord-response-banner"
+          >
+            <strong>Landlord verification update:</strong> {applicantLandlordSummary.label}.{" "}
+            {applicantLandlordSummary.noteLabel}{" "}
+            <Link href={`/workspace/applicant/draft/receipt?id=${applicantDraft.draft.id}`}>
+              View landlord response &amp; receipt
+            </Link>
+          </div>
+        )}
 
       <div className="notice-banner" role="note">
         <strong>Synthetic role-protected workspace:</strong> Account identity (<code>{account.id}</code>) and
@@ -245,44 +269,20 @@ export async function ProtectedWorkspaceView({
             after signing out. Anonymous drafts (<code>hb_draft_session</code>) stay separate at the
             public demo draft workspace.
           </p>
-          {applicantDraft.draft?.status === "submitted" && applicantLandlordRequest?.ok && (
+          {applicantDraft.draft?.status === "submitted" && applicantLandlordSummary && (
             <div className="stack">
               <div className="split">
                 <strong>Landlord verification</strong>
                 <span
-                  className={`badge ${
-                    applicantLandlordRequest.request?.status === "confirmed"
-                      ? "status-open"
-                      : applicantLandlordRequest.request?.status === "discrepancy"
-                        ? "status-closed"
-                        : applicantLandlordRequest.request?.status === "pending"
-                          ? "status-limited"
-                          : "status-waitlist"
-                  }`}
+                  className={`badge ${applicantLandlordSummary.badgeClass}`}
                   data-testid="workspace-landlord-request-status"
                 >
-                  {applicantLandlordRequest.request
-                    ? applicantLandlordRequest.request.status === "confirmed"
-                      ? "Confirmed by landlord"
-                      : applicantLandlordRequest.request.status === "discrepancy"
-                        ? "Discrepancy flagged by landlord"
-                        : "Pending landlord review"
-                    : applicantLandlordRequest.history.some((item) => item.status === "withdrawn")
-                      ? "Withdrawn (ready to resend)"
-                      : "Not shared with landlord"}
+                  {applicantLandlordSummary.label}
                 </span>
               </div>
-              {applicantLandlordRequest.request &&
-                applicantLandlordRequest.request.status !== "pending" && (
-                  <p className="field-hint">
-                    Landlord note:{" "}
-                    {
-                      landlordResponseNotePresets[
-                        applicantLandlordRequest.request.landlordNotePreset
-                      ].label
-                    }
-                  </p>
-                )}
+              {applicantLandlordSummary.noteLabel && (
+                <p className="field-hint">Landlord note: {applicantLandlordSummary.noteLabel}</p>
+              )}
             </div>
           )}
           <div className="actions">

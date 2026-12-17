@@ -176,6 +176,14 @@ export const fictionalPrograms: readonly FictionalProgram[] = [
 export type ProgramId = FictionalProgram["id"];
 export type SupportedDraftProgramId = "harbor" | "cedar" | "oakridge";
 
+export const shortProgramSelectLabels: Record<ProgramId, string> = {
+  harbor: "Harbor Stability Program (WA)",
+  cedar: "Cedar City Relief Fund (UT)",
+  oakridge: "Oakridge Tenant Assist. (OH)",
+  mesa: "Mesa Verde Rent Bridge (AZ)",
+  bayview: "Bayview Eviction Prev. (WA)",
+};
+
 export function getProgramById(id: string | null | undefined): FictionalProgram | undefined {
   if (!id) return undefined;
   return fictionalPrograms.find((program) => program.id === id);

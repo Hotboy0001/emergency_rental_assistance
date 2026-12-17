@@ -9,12 +9,19 @@ import {
   evaluateEligibility,
   fictionalPrograms,
   getProgramById,
-  hardshipLabels,
+  shortProgramSelectLabels,
   parseScreeningFormValues,
   type ProgramId,
   type ScreeningHardship,
   type ScreeningResult,
 } from "@/lib/programs";
+
+const shortHardshipSelectLabels: Record<ScreeningHardship, string> = {
+  "lost-income": "Lost income / reduced hours",
+  "unexpected-expense": "Unexpected household expense",
+  "housing-cost-increase": "Housing / utility cost increase",
+  none: "No qualifying hardship",
+};
 
 export function EligibilityScreener() {
   const searchParams = useSearchParams();
@@ -85,10 +92,10 @@ function EligibilityScreenerInner({ initialProgram }: { initialProgram: ProgramI
             >
               {fictionalPrograms.map((program) => (
                 <option key={program.id} value={program.id}>
-                  {program.county}, {program.stateCode} — {program.name}
+                  {shortProgramSelectLabels[program.id]}
                 </option>
               ))}
-              <option value="other">Other U.S. county or city (not in demo catalog)</option>
+              <option value="other">Other U.S. area (not in demo)</option>
             </select>
           </div>
 
@@ -127,7 +134,9 @@ function EligibilityScreenerInner({ initialProgram }: { initialProgram: ProgramI
               value={hardship}
               onChange={(e) => setHardship(e.target.value as ScreeningHardship)}
             >
-              {(Object.entries(hardshipLabels) as [ScreeningHardship, string][]).map(([key, label]) => (
+              {(
+                Object.entries(shortHardshipSelectLabels) as [ScreeningHardship, string][]
+              ).map(([key, label]) => (
                 <option key={key} value={key}>
                   {label}
                 </option>

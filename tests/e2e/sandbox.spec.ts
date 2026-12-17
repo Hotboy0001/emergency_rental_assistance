@@ -2772,7 +2772,10 @@ test("first-time user journey works cleanly across mobile (390x844) and desktop 
     { name: "desktop", width: 1280, height: 800 },
   ]) {
     const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
-    const landlordCtx = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
+    const landlordCtx = await browser.newContext({
+      viewport: { width: vp.width, height: vp.height },
+      permissions: ["clipboard-read", "clipboard-write"],
+    });
     const appPage = await context.newPage();
     const llPage = await landlordCtx.newPage();
 
@@ -2790,16 +2793,21 @@ test("first-time user journey works cleanly across mobile (390x844) and desktop 
       // 2. Homepage -> Find assistance -> Programme details -> Eligibility -> Account creation CTA
       await appPage.getByRole("link", { name: "Find assistance" }).first().click();
       await expect(appPage).toHaveURL(/\/find-assistance/);
-      await appPage.getByRole("link", { name: "Programme details" }).first().click();
-      await expect(appPage).toHaveURL(/\/program-details/);
+      await appPage
+        .locator("article")
+        .filter({ has: appPage.getByRole("heading", { name: "Cedar City Housing Relief Fund" }) })
+        .getByRole("link", { name: "Programme details" })
+        .click();
+      await expect(appPage).toHaveURL(/\/program-details\?program=cedar/);
       await appPage.getByRole("link", { name: /Check preliminary eligibility/i }).click();
-      await expect(appPage).toHaveURL(/\/eligibility\?program=/);
+      await expect(appPage).toHaveURL(/\/eligibility\?program=cedar/);
 
+      await appPage.getByLabel("Sample monthly gross income (USD)").fill("2400");
       await appPage.getByRole("button", { name: "Check sample eligibility" }).click();
       await expect(
         appPage.getByRole("heading", { name: /Preliminary demonstration match/ })
       ).toBeVisible();
-      await expect(appPage).toHaveURL(/\/eligibility\?program=harbor/);
+      await expect(appPage).toHaveURL(/\/eligibility\?program=cedar/);
       await appPage.getByRole("link", { name: "Create sample account to apply" }).click();
       await expect(appPage).toHaveURL(/\/register/);
 
@@ -2822,18 +2830,18 @@ test("first-time user journey works cleanly across mobile (390x844) and desktop 
 
       // 4. Draft -> Save -> Review -> Submit
       await appPage.getByRole("link", { name: "Open protected draft workspace" }).click();
-      await appPage.getByLabel("Supported fictional programme", { exact: true }).selectOption("harbor");
+      await expect(appPage.getByLabel("Supported fictional programme", { exact: true })).toHaveValue("cedar");
       await appPage.getByRole("button", { name: "Start protected sample draft" }).click();
       await expect(appPage).toHaveURL(/notice=started/);
       await expect(appPage.getByText(/Submission and document uploads are outside this phase/)).toHaveCount(0);
 
-      await appPage.getByLabel("Months of outstanding rent").selectOption("3");
+      await appPage.getByLabel("Months of outstanding rent").selectOption("2");
       await appPage.getByLabel("Reason for requesting help").selectOption("lost-income");
       await appPage.getByLabel("Sample household size").selectOption("2");
-      await appPage.getByLabel("Synthetic monthly household income").selectOption("under-2000");
+      await appPage.getByLabel("Synthetic monthly household income").selectOption("2000-3500");
       await appPage.getByLabel("Sample past-due rent balance (USD, 0–25,000)").fill("2400");
       await appPage.getByLabel("Synthetic applicant profile preset").selectOption("avery-morgan");
-      await appPage.getByLabel("Synthetic landlord / property preset").selectOption("harbor-oak");
+      await appPage.getByLabel("Synthetic landlord / property preset").selectOption("cedar-commons");
       await appPage.getByRole("button", { name: "Save protected draft" }).click();
       await expect(appPage).toHaveURL(/notice=saved/);
 
@@ -2843,6 +2851,10 @@ test("first-time user journey works cleanly across mobile (390x844) and desktop 
         .check();
       await appPage.getByRole("button", { name: "Submit sample application (Demo)" }).click();
       await expect(appPage).toHaveURL(/\/workspace\/applicant\/draft\/receipt/);
+      const receiptDisclosure = appPage.getByRole("note").filter({ hasText: "Simulated submission only" });
+      await expect(receiptDisclosure).toContainText("no real rental assistance application was transmitted");
+      await expect(receiptDisclosure).toContainText("no benefit or payment decision was issued");
+      await expect(receiptDisclosure).toContainText("who can confirm them or flag a discrepancy");
 
       // 5. Enrol landlord -> Copy landlord ID control present -> Share -> Landlord respond
       await llPage.goto("/register");
@@ -2860,6 +2872,28 @@ test("first-time user journey works cleanly across mobile (390x844) and desktop 
       await expect(llPage.getByRole("button", { name: "Copy landlord ID" })).toBeVisible();
       const landlordId = (await llPage.getByTestId("landlord-account-id").textContent())?.trim() ?? "";
 
+      // Verify Copy landlord ID writes to clipboard when granted, and shows manual fallback when blocked
+      await llPage.getByRole("button", { name: "Copy landlord ID" }).click();
+      await expect(llPage.getByRole("button", { name: "Copied ID" })).toBeVisible();
+      expect(await llPage.evaluate(() => navigator.clipboard.readText())).toBe(landlordId);
+
+      const blockedCopyPage = await landlordCtx.newPage();
+      await blockedCopyPage.addInitScript(() => {
+        Object.defineProperty(navigator, "clipboard", { get: () => undefined });
+        document.execCommand = () => false;
+      });
+      await blockedCopyPage.goto("/workspace/landlord");
+      await blockedCopyPage.getByRole("button", { name: "Copy landlord ID" }).click();
+      const fallbackInput = blockedCopyPage.getByLabel(
+        "Selected landlord account ID for manual copy"
+      );
+      await expect(fallbackInput).toBeVisible();
+      await expect(fallbackInput).toHaveValue(landlordId);
+      await expect(
+        blockedCopyPage.getByText(/Automatic clipboard copy is unavailable here/i)
+      ).toBeVisible();
+      await blockedCopyPage.close();
+
       await appPage.getByLabel("Target sandbox landlord account ID").fill(landlordId);
       await appPage.getByRole("button", { name: "Share with sandbox landlord" }).click();
       await expect(appPage).toHaveURL(/notice=shared/);
@@ -2872,10 +2906,40 @@ test("first-time user journey works cleanly across mobile (390x844) and desktop 
       await llPage.getByRole("button", { name: "Save verification decision" }).click();
       await expect(llPage).toHaveURL(/notice=confirmed/);
 
-      // 6. Applicant checks workspace & receipt for response and note
-      await appPage.goto("/workspace/applicant");
-      await expect(appPage.getByTestId("workspace-landlord-request-status")).toHaveText("Confirmed by landlord");
-      await expect(appPage.getByText(/Past-due rent balance and unit lease details match landlord sample ledger/)).toBeVisible();
+      // 6. Applicant easily finds the landlord response across account, workspace, draft, review, and receipt
+      await appPage.goto("/account");
+      await expect(appPage.getByTestId("account-landlord-request-status")).toHaveText(
+        "Confirmed by landlord"
+      );
+      await expect(
+        appPage.getByRole("link", { name: "View landlord response & receipt" })
+      ).toBeVisible();
+
+      await appPage.getByRole("link", { name: "View landlord response & receipt" }).click();
+      await expect(appPage).toHaveURL(/\/workspace\/applicant\/draft\/receipt/);
+      await appPage.getByRole("link", { name: "Back to protected applicant workspace" }).click();
+      await expect(appPage.getByTestId("workspace-landlord-response-banner")).toContainText(
+        "Confirmed by landlord"
+      );
+      await expect(appPage.getByTestId("workspace-landlord-request-status")).toHaveText(
+        "Confirmed by landlord"
+      );
+      await expect(
+        appPage.getByText(/Past-due rent balance and unit lease details match landlord sample ledger/).first()
+      ).toBeVisible();
+
+      await appPage.getByTestId("workspace-landlord-response-banner")
+        .getByRole("link", { name: "View landlord response & receipt" }).click();
+      await expect(appPage.getByTestId("applicant-landlord-request-status")).toHaveText("Confirmed by landlord");
+
+      await appPage.goto("/workspace/applicant/draft");
+      await expect(appPage.getByTestId("submitted-draft-landlord-request-status")).toHaveText(
+        "Confirmed by landlord"
+      );
+      await appPage.goto("/workspace/applicant/draft/review");
+      await expect(appPage.getByTestId("submitted-review-landlord-request-status")).toHaveText(
+        "Confirmed by landlord"
+      );
       expect(
         await appPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
       ).toBe(true);

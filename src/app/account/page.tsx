@@ -1,10 +1,13 @@
+import { cookies } from "next/headers";
 import Link from "next/link";
 import {
   confirmSampleEmail,
   confirmSamplePhone,
   signOutAccount,
 } from "@/features/accounts/actions";
+import { ApplicantLandlordStatusCard } from "@/features/accounts/applicant-draft-summary";
 import {
+  accountCookie,
   accountOnboardingPercent,
   accountPresets,
   authProviders,
@@ -49,6 +52,16 @@ export default async function AccountPage({
   const progress = accountOnboardingPercent(account);
   const expiresIso = new Date(session.expiresAt * 1000).toISOString();
   const hasActiveReturnKey = accountStore().hasActiveReturnKey(account.id);
+  const token = (await cookies()).get(accountCookie)?.value ?? "";
+  const applicantDraft =
+    account.role === "applicant" ? accountStore().getApplicantAccountDraft(token) : undefined;
+  const submittedReceipt =
+    applicantDraft?.ok && applicantDraft.draft?.status === "submitted"
+      ? applicantDraft.draft
+      : null;
+  const landlordStatusRes = submittedReceipt
+    ? accountStore().getApplicantLandlordRequest(token, submittedReceipt.id)
+    : undefined;
 
   return (
     <div className="container narrow page stack">
@@ -91,11 +104,17 @@ export default async function AccountPage({
           <Link className="button" href={workspaceHref}>
             Open protected {preset.roleLabel.toLowerCase()} workspace
           </Link>
-          <Link className="button secondary" href={`/${account.role}`}>
-            Open {preset.roleLabel.toLowerCase()} demo portal
-          </Link>
         </div>
       </section>
+
+      {submittedReceipt && landlordStatusRes?.ok && (
+        <ApplicantLandlordStatusCard
+          draftId={submittedReceipt.id}
+          request={landlordStatusRes.request}
+          history={landlordStatusRes.history}
+          testIdPrefix="account"
+        />
+      )}
 
       <section className="card stack">
         <div className="split">

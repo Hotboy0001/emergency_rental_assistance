@@ -69,7 +69,7 @@ export function AuthDemo({
         >
           {presetEntries.map(([id, item]) => (
             <option key={id} value={id}>
-              {item.label} · {item.syntheticEmail}
+              {item.displayName} · {item.roleLabel}
             </option>
           ))}
         </select>

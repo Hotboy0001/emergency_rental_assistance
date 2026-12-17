@@ -4,12 +4,16 @@ import { draftMessages } from "@/features/drafts/messages";
 import { getProgramById } from "@/lib/programs";
 import { signOutAccount } from "./actions";
 import {
+  landlordResponseNotePresets,
   resolveDisplaySampleDocuments,
   sampleDraftDocumentCatalog,
   type SampleDraftDocumentsCatalog,
   type SandboxAccount,
 } from "./config";
-import type { AccountApplicationDraft } from "./store";
+import type {
+  AccountApplicationDraft,
+  LandlordVerificationRequest,
+} from "./store";
 
 const copy = draftMessages["en-US"];
 
@@ -211,8 +215,9 @@ export function AccountReceiptCard({
       </div>
 
       <div className="notice-banner" role="note">
-        <strong>Simulated submission only:</strong> {copy.confirmationNote} Document uploads, landlord
-        review, and live agency transmission remain outside this prototype.
+        <strong>Simulated submission only:</strong> {copy.confirmationNote} You can share sample lease
+        and past-due rent details with a sandbox landlord, who can confirm them or flag a discrepancy.
+        The response is recorded separately from this receipt. Real document uploads are outside this prototype.
       </div>
 
       <dl className="meta-list">
@@ -253,6 +258,96 @@ export function AccountReceiptCard({
           </dd>
         </div>
       </dl>
+    </section>
+  );
+}
+
+export function describeApplicantLandlordStatus(
+  request: LandlordVerificationRequest | null,
+  history: readonly LandlordVerificationRequest[]
+): {
+  label: string;
+  badgeClass: string;
+  hasResponded: boolean;
+  isDiscrepancy: boolean;
+  noteLabel: string | null;
+} {
+  if (request) {
+    if (request.status === "confirmed") {
+      return {
+        label: "Confirmed by landlord",
+        badgeClass: "status-open",
+        hasResponded: true,
+        isDiscrepancy: false,
+        noteLabel: landlordResponseNotePresets[request.landlordNotePreset].label,
+      };
+    }
+    if (request.status === "discrepancy") {
+      return {
+        label: "Discrepancy flagged by landlord",
+        badgeClass: "status-closed",
+        hasResponded: true,
+        isDiscrepancy: true,
+        noteLabel: landlordResponseNotePresets[request.landlordNotePreset].label,
+      };
+    }
+    return {
+      label: "Pending landlord review",
+      badgeClass: "status-limited",
+      hasResponded: false,
+      isDiscrepancy: false,
+      noteLabel: null,
+    };
+  }
+  const hasWithdrawn = history.some((item) => item.status === "withdrawn");
+  return {
+    label: hasWithdrawn ? "Withdrawn (ready to resend)" : "Not shared with landlord",
+    badgeClass: "status-waitlist",
+    hasResponded: false,
+    isDiscrepancy: false,
+    noteLabel: null,
+  };
+}
+
+export function ApplicantLandlordStatusCard({
+  draftId,
+  request,
+  history,
+  testIdPrefix,
+}: {
+  draftId: string;
+  request: LandlordVerificationRequest | null;
+  history: readonly LandlordVerificationRequest[];
+  testIdPrefix: string;
+}) {
+  const summary = describeApplicantLandlordStatus(request, history);
+
+  return (
+    <section
+      className="card stack"
+      aria-labelledby={`${testIdPrefix}-landlord-status-heading`}
+    >
+      <div className="split">
+        <h2 id={`${testIdPrefix}-landlord-status-heading`}>Landlord verification response</h2>
+        <span
+          className={`badge ${summary.badgeClass}`}
+          data-testid={`${testIdPrefix}-landlord-request-status`}
+        >
+          {summary.label}
+        </span>
+      </div>
+      <p className="field-hint">
+        {summary.hasResponded
+          ? `Landlord note: ${summary.noteLabel}`
+          : request
+            ? "Waiting for the linked sandbox landlord to confirm lease and arrears details or flag a discrepancy."
+            : "Your submitted receipt is ready. Open the confirmation receipt to share lease and arrears details with a sandbox landlord."}
+      </p>
+      <div className="actions">
+        <Link className="button" href={`/workspace/applicant/draft/receipt?id=${draftId}`}>
+          {summary.hasResponded ? "View landlord response & receipt" : "Open receipt & landlord sharing"}
+        </Link>
+      </div>
     </section>
   );
 }
