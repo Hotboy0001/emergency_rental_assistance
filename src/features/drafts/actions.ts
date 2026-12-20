@@ -47,8 +47,8 @@ export async function startDraft(form: FormData) {
   const jar = await cookies();
   const store = draftStore();
   const previous = jar.get(draftCookie)?.value;
-  if (!previous || !store.session(previous)) {
-    jar.set(draftCookie, store.start(agency), {
+  if (!previous || !await store.session(previous)) {
+    jar.set(draftCookie, await store.start(agency), {
       httpOnly: true,
       sameSite: "lax",
       secure: process.env.NODE_ENV === "production",
@@ -62,7 +62,7 @@ export async function startDraft(form: FormData) {
 export async function saveDraft(form: FormData) {
   const token = (await cookies()).get(draftCookie)?.value ?? "";
   const store = draftStore();
-  const actor = store.session(token);
+  const actor = await store.session(token);
   if (!actor) redirect(resultLocation(form, "expired"));
 
   const binding = readDraftBinding(form);
@@ -72,7 +72,7 @@ export async function saveDraft(form: FormData) {
   const draft = readDraftFormFields(actor.tenant, form);
   if (!draft) redirect(resultLocation(form, "invalid"));
 
-  const result = store.save(token, binding.revision, draft, {
+  const result = await store.save(token, binding.revision, draft, {
     owner: binding.sessionOwner,
     draftId: binding.draftId,
   });
@@ -82,7 +82,7 @@ export async function saveDraft(form: FormData) {
 export async function submitDraft(form: FormData) {
   const token = (await cookies()).get(draftCookie)?.value ?? "";
   const store = draftStore();
-  const actor = store.session(token);
+  const actor = await store.session(token);
   if (!actor) redirect(resultLocation(form, "expired"));
 
   const binding = readDraftBinding(form);
@@ -92,7 +92,7 @@ export async function submitDraft(form: FormData) {
   const draft = readDraftFormFields(actor.tenant, form);
   if (!draft) redirect(resultLocation(form, "invalid"));
 
-  const result = store.submit(token, binding.revision, draft, {
+  const result = await store.submit(token, binding.revision, draft, {
     owner: binding.sessionOwner,
     draftId: binding.draftId,
   });
@@ -102,7 +102,7 @@ export async function submitDraft(form: FormData) {
 export async function resetDraft(form: FormData) {
   const jar = await cookies();
   const token = jar.get(draftCookie)?.value ?? "";
-  const result = draftStore().clearBound(token, form.get("sessionOwner"));
+  const result = await draftStore().clearBound(token, form.get("sessionOwner"));
   if (result === "session") redirect(resultLocation(form, "expired"));
   if (result === "invalid") redirect(resultLocation(form, "invalid"));
   if (result === "conflict") redirect(resultLocation(form, "conflict"));

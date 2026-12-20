@@ -32,7 +32,7 @@ export function ProgramDetailsView() {
             No sample programme matches identifier <code>{programParam}</code>. Choose one of the configured demonstration programmes below or return to the directory.
           </p>
           <div className="actions">
-            <Link className="button" href="/find-assistance">
+            <Link className="button" href="/demo-programmes">
               Return to directory
             </Link>
           </div>
@@ -125,7 +125,7 @@ export function ProgramDetailsView() {
               </Link>
             </>
           ) : (
-            <Link className="button secondary" href="/find-assistance">
+            <Link className="button secondary" href="/demo-programmes">
               Browse open sample programmes
             </Link>
           )}

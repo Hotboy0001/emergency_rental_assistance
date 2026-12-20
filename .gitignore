@@ -18,3 +18,4 @@ out/
 *.db-shm
 *.log
 __pycache__/
+.vercel

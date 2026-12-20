@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import Link from "next/link";
 import { AuthDemo } from "@/components/demo";
 import { Action } from "@/components/ui";
+import { getPilotSettings } from "@/features/pilot/config";
 import type { SupportedDraftProgramId } from "@/lib/programs";
 import {
   confirmSampleEmail,
@@ -60,6 +61,13 @@ export async function AccountAuthView({
 
     return (
       <div className="stack">
+        {getPilotSettings() && (
+          <section className="card stack">
+            <h2>HousingBridge sign-in pilot</h2>
+            <p>Sign in with Google or an email code to try the pilot account.</p>
+            <div className="actions"><Action href="/pilot">Open pilot sign-in</Action></div>
+          </section>
+        )}
         {reasonText && (
           <div
             className={reason === "invalid" || reason === "active-session" ? "alert-banner" : "notice-banner"}
@@ -201,7 +209,7 @@ export async function AccountAuthView({
 
   // page === "sessions"
   const token = (await cookies()).get(accountCookie)?.value ?? "";
-  const sessions = accountStore().listSessions(token) ?? [];
+  const sessions = await accountStore().listSessions(token) ?? [];
 
   return (
     <section className="card stack">

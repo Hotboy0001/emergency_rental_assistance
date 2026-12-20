@@ -84,7 +84,7 @@ export async function ProtectedWorkspaceView({
 }) {
   await requireSandboxRole(role);
   const token = (await cookies()).get(accountCookie)?.value ?? "";
-  const workspaceResult = accountStore().getWorkspaceState(token, role);
+  const workspaceResult = await accountStore().getWorkspaceState(token, role);
 
   if (!workspaceResult.ok) {
     if (workspaceResult.reason === "role") {
@@ -95,15 +95,15 @@ export async function ProtectedWorkspaceView({
 
   const { account, session, state } = workspaceResult;
   const applicantProfile =
-    role === "applicant" ? accountStore().getApplicantProfile(token) : undefined;
+    role === "applicant" ? await accountStore().getApplicantProfile(token) : undefined;
   const applicantDraft =
-    role === "applicant" ? accountStore().getApplicantAccountDraft(token) : undefined;
+    role === "applicant" ? await accountStore().getApplicantAccountDraft(token) : undefined;
   const applicantLandlordRequest =
     role === "applicant" && applicantDraft?.ok && applicantDraft.draft?.status === "submitted"
-      ? accountStore().getApplicantLandlordRequest(token, applicantDraft.draft.id)
+      ? await accountStore().getApplicantLandlordRequest(token, applicantDraft.draft.id)
       : undefined;
   const landlordRequests =
-    role === "landlord" ? accountStore().listLandlordVerificationRequests(token) : undefined;
+    role === "landlord" ? await accountStore().listLandlordVerificationRequests(token) : undefined;
   const spec = workspaceSpecs[role];
   const preset = accountPresets[account.presetId];
   const noticeText = notice && Object.hasOwn(noticeMessages, notice) ? noticeMessages[notice] : "";

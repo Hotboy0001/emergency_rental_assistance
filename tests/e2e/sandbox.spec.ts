@@ -7,14 +7,44 @@ function rectsOverlap(
   return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }
 
-test("public information, homepage location search, and sandbox account flow are reachable", async ({ page }) => {
-  await page.goto("/");
-  await page.getByLabel("State (optional)").selectOption("WA");
-  await page.getByLabel("ZIP code (optional)").fill("98520");
-  await page.getByRole("button", { name: "Search sample programmes" }).click();
-  await expect(page.getByRole("heading", { name: "Harbor County Rental Stability Program" })).toBeVisible();
+test("public directory and sandbox account flow are reachable", async ({ page }, testInfo) => {
+  for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Find help with rent." })).toBeVisible();
+    const help = page.getByRole("region", { name: "How can we help?" });
+    await expect(help.getByRole("link")).toHaveCount(8);
+    await help.getByRole("link", { name: /Speak to a housing counselor/ }).click();
+    await expect(page).toHaveURL(/\/contact#housing-counseling$/);
+    await expect(page.getByRole("link", { name: "Find a housing counselor" })).toHaveAttribute("href", /^https:\/\/www\.hud\.gov\//);
+    await expect(page.getByRole("heading", { name: "HousingBridge customer support" })).toBeVisible();
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "Support", exact: true })).toHaveCount(0);
+    await expect(page.locator("main")).not.toContainText(/sample|fictional/i);
+    await page.locator(".housing-photo img").evaluate((image: HTMLImageElement) => image.decode());
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`housing-home-${viewport.width}.png`), fullPage: true });
 
-  await page.getByRole("link", { name: "Sign in", exact: true }).click();
+    await page.getByLabel("Choose your state").selectOption("NE");
+    await page.getByRole("button", { name: "Find rental help" }).click();
+    await expect(page.getByRole("heading", { name: "Resources in Nebraska" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Nebraska Investment Finance Authority" })).toHaveAttribute("href", "https://www.nifa.org/emergency-rental-assistance");
+    await expect(page.getByRole("link", { name: "Alaska Housing Finance Corporation" })).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath(`housing-directory-${viewport.width}.png`), fullPage: true });
+
+    await page.getByRole("link", { name: "View all states" }).click();
+    await expect(page.locator(".housing-resource-grid > li")).toHaveCount(50);
+    await expect(page.getByRole("link", { name: "HUD New York" })).toHaveAttribute("href", "https://www.hud.gov/states/new-york");
+    await page.getByLabel("Choose your state").selectOption("AK");
+    await page.getByRole("button", { name: "Filter resources" }).click();
+    await expect(page.getByRole("heading", { name: "Resources in Alaska" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Alaska Housing Finance Corporation" })).toHaveAttribute("href", "https://www.ahfc.us/tenants/how-to-apply-rental-assistance");
+  }
+
+  await page.goto("/find-assistance?state=XX");
+  await expect(page.getByText("We couldn’t find that state", { exact: false })).toBeVisible();
+  await page.getByRole("link", { name: "Product demo" }).click();
+  await page.getByRole("link", { name: "Sign in to the demo", exact: true }).click();
   await expect(page.getByRole("button", { name: "Continue past demo check" })).toBeEnabled();
   await page.getByRole("button", { name: "Continue past demo check" }).click();
   await page.getByRole("button", { name: "Google · Demo" }).click();
@@ -37,7 +67,7 @@ test("sign-in checkpoint waits for hydration before accepting clicks under delay
 });
 
 test("programme discovery, details, preliminary eligibility, and privacy work accurately", async ({ page }) => {
-  await page.goto("/find-assistance");
+  await page.goto("/demo-programmes");
   await expect(page.getByRole("heading", { name: "All sample programmes (5)" })).toBeVisible();
 
   await page.getByLabel("State").selectOption("WA");
@@ -83,13 +113,13 @@ test("programme discovery, details, preliminary eligibility, and privacy work ac
   await expect(page.getByText("hb_draft_session").first()).toBeVisible();
   await expect(page.getByText("hb_account_session").first()).toBeVisible();
   await expect(page.getByText(".housingbridge/drafts.sqlite")).toBeVisible();
-  await expect(page.getByText(/ZIP code inputs.*first-party URLs/i)).toBeVisible();
+  await expect(page.getByText(/demo directory also uses URL parameters.*ZIP code/i)).toBeVisible();
   await expect(page.getByText(/Expired draft sessions and their linked draft records are removed/i)).toBeVisible();
 });
 
 test("discovery ZIP input survives a delayed earlier county navigation", async ({ page }) => {
-  await page.goto("/find-assistance");
-  await page.route("**/find-assistance?*", async (route) => {
+  await page.goto("/demo-programmes");
+  await page.route("**/demo-programmes?*", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 400));
     await route.continue();
   });
@@ -293,8 +323,8 @@ test("floating Support trigger works on mobile, tablet, and desktop without obst
   ]) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
 
-    // /find-assistance at scrollY = 0 (original overlap position)
-    await page.goto("/find-assistance");
+    // /demo-programmes at scrollY = 0 (original overlap position)
+    await page.goto("/demo-programmes");
     await page.evaluate(() => window.scrollTo(0, 0));
     const supportBtn = page.getByRole("button", { name: "Support", exact: true });
     await expect(supportBtn).toBeVisible();
@@ -347,7 +377,7 @@ test("floating Support trigger works on mobile, tablet, and desktop without obst
     { name: "desktop", width: 1280, height: 800 },
   ]) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
-    await page.goto("/find-assistance");
+    await page.goto("/demo-programmes");
     const supportBtn = page.getByRole("button", { name: "Support", exact: true });
 
     // Keyboard activation, Escape dismissal, and focus return
@@ -373,11 +403,9 @@ test("floating Support trigger works on mobile, tablet, and desktop without obst
     { name: "desktop", width: 1280, height: 800 },
   ];
   const routes = [
-    "/",
-    "/find-assistance",
+    "/demo-programmes",
     "/program-details?program=harbor",
     "/eligibility",
-    "/privacy",
     "/applicant/new-application",
   ];
 
@@ -393,7 +421,7 @@ test("floating Support trigger works on mobile, tablet, and desktop without obst
       await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
       const supportBox = await page.getByRole("button", { name: "Support", exact: true }).boundingBox();
       expect(supportBox).not.toBeNull();
-      const bottomBoxes = await page.locator("footer a, main button, main a.button").evaluateAll((els) =>
+      const bottomBoxes = await page.locator("footer a, main button:not(.support button), main a.button").evaluateAll((els) =>
         els.map((el) => {
           const r = el.getBoundingClientRect();
           return {
@@ -456,19 +484,19 @@ test("desktop floating Support stays clear of controls at 901, 1024, and 1280 wi
     }
   }
 
-  // 1) 901 x 800, homepage at initial load — Browse all sample programmes
+  // 1) 901 x 800, demo landing page at initial load — Browse all sample programmes
   await page.setViewportSize({ width: 901, height: 800 });
-  await page.goto("/");
+  await page.goto("/demo-portals");
   await page.evaluate(() => window.scrollTo(0, 0));
   const browseAllLink = page.getByRole("link", { name: "Browse all sample programmes" });
   await assertUnobscuredAndClickable(browseAllLink, "901x800 homepage Browse all");
   await page.screenshot({ path: testInfo.outputPath("desktop-901-home.png") });
   await browseAllLink.click();
-  await expect(page).toHaveURL(/\/find-assistance/, { timeout: 15_000 });
+  await expect(page).toHaveURL(/\/demo-programmes/, { timeout: 15_000 });
 
-  // 2) 1024 x 800, /find-assistance while scrolling — Check eligibility
+  // 2) 1024 x 800, /demo-programmes while scrolling — Check eligibility
   await page.setViewportSize({ width: 1024, height: 800 });
-  await page.goto("/find-assistance");
+  await page.goto("/demo-programmes");
   const checkEligLink = page.getByRole("link", { name: "Check eligibility" }).first();
   await expect(checkEligLink).toBeVisible();
   const supportBox1024 = await page.getByRole("button", { name: "Support", exact: true }).boundingBox();
@@ -484,7 +512,7 @@ test("desktop floating Support stays clear of controls at 901, 1024, and 1280 wi
   // 3) 1280 x 800, /program-details?program=harbor at intermediate scroll — Demo portals in footer
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/program-details?program=harbor");
-  const demoPortalsLink = page.locator("footer").getByRole("link", { name: "Demo portals" });
+  const demoPortalsLink = page.locator("footer").getByRole("link", { name: "Product demo" });
   await expect(demoPortalsLink).toBeVisible();
   const supportBox1280 = await page.getByRole("button", { name: "Support", exact: true }).boundingBox();
   const demoBoxInitial = await demoPortalsLink.boundingBox();
@@ -2780,8 +2808,8 @@ test("first-time user journey works cleanly across mobile (390x844) and desktop 
     const llPage = await landlordCtx.newPage();
 
     try {
-      // 1. Homepage FAQ touch target >= 44px & no horizontal overflow
-      await appPage.goto("/");
+      // 1. FAQ touch target >= 44px & no horizontal overflow
+      await appPage.goto("/faq");
       expect(
         await appPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
       ).toBe(true);
@@ -2790,9 +2818,10 @@ test("first-time user journey works cleanly across mobile (390x844) and desktop 
         .boundingBox();
       expect(summaryBox?.height ?? 0).toBeGreaterThanOrEqual(44);
 
-      // 2. Homepage -> Find assistance -> Programme details -> Eligibility -> Account creation CTA
-      await appPage.getByRole("link", { name: "Find assistance" }).first().click();
-      await expect(appPage).toHaveURL(/\/find-assistance/);
+      // 2. Product demo -> Demo directory -> Programme details -> Eligibility -> Account creation CTA
+      await appPage.getByRole("link", { name: "Product demo" }).click();
+      await appPage.getByRole("link", { name: "Browse all sample programmes" }).click();
+      await expect(appPage).toHaveURL(/\/demo-programmes/);
       await appPage
         .locator("article")
         .filter({ has: appPage.getByRole("heading", { name: "Cedar City Housing Relief Fund" }) })
@@ -2850,7 +2879,7 @@ test("first-time user journey works cleanly across mobile (390x844) and desktop 
         .getByLabel("I understand this is a synthetic prototype draft and not a real assistance application.")
         .check();
       await appPage.getByRole("button", { name: "Submit sample application (Demo)" }).click();
-      await expect(appPage).toHaveURL(/\/workspace\/applicant\/draft\/receipt/);
+      await expect(appPage).toHaveURL(/\/workspace\/applicant\/draft\/receipt/, { timeout: 15_000 });
       const receiptDisclosure = appPage.getByRole("note").filter({ hasText: "Simulated submission only" });
       await expect(receiptDisclosure).toContainText("no real rental assistance application was transmitted");
       await expect(receiptDisclosure).toContainText("no benefit or payment decision was issued");

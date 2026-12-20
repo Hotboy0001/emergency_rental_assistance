@@ -52,7 +52,7 @@ function formatCurrencyUsd(amount: number): string {
 export async function LandlordRequestsListView() {
   await requireSandboxRole("landlord");
   const token = (await cookies()).get(accountCookie)?.value ?? "";
-  const result = accountStore().listLandlordVerificationRequests(token);
+  const result = await accountStore().listLandlordVerificationRequests(token);
 
   if (!result.ok) {
     if (result.reason === "role") {
@@ -174,7 +174,7 @@ export async function LandlordRequestDetailView({
 }) {
   await requireSandboxRole("landlord");
   const token = (await cookies()).get(accountCookie)?.value ?? "";
-  const result = accountStore().getLandlordVerificationRequest(token, requestId);
+  const result = await accountStore().getLandlordVerificationRequest(token, requestId);
 
   if (!result.ok) {
     if (result.reason === "role" || result.reason === "forbidden") {

@@ -9,6 +9,7 @@ import {
 } from "./config";
 import { requireSandboxRole } from "./session";
 import { accountStore } from "./store";
+import { ProofbenchView } from "./proofbench-view";
 
 const noticeMessages: Record<string, string> = {
   saved: "Simulated identity verification scenario statuses saved on the server.",
@@ -29,10 +30,10 @@ function badgeClassForIdentityStatus(status: string): string {
   return "badge";
 }
 
-export async function ApplicantIdentityView({ notice }: { notice?: string }) {
+export async function ApplicantIdentityView({ notice, proofbenchNotice }: { notice?: string; proofbenchNotice?: string }) {
   await requireSandboxRole("applicant");
   const token = (await cookies()).get(accountCookie)?.value ?? "";
-  const result = accountStore().getApplicantIdentityVerification(token);
+  const result = await accountStore().getApplicantIdentityVerification(token);
 
   if (!result.ok) {
     if (result.reason === "role") {
@@ -68,6 +69,8 @@ export async function ApplicantIdentityView({ notice }: { notice?: string }) {
           {noticeText}
         </div>
       )}
+
+      <ProofbenchView accountId={account.id} sessionId={session.sessionId} notice={proofbenchNotice} />
 
       <div className="notice-banner" role="note">
         <strong>Entirely simulated sandbox scenarios:</strong> Choose synthetic outcomes for document

@@ -2,6 +2,16 @@
 
 ## Starting point
 
+The homepage and `/find-assistance` share a renter-first design. Review the compact header, state search, framed hero photo, and 50-state directory on a phone using the protected Vercel preview linked in [Progress](PROGRESS.md). See [Design system](DESIGN_SYSTEM.md) for the public-route styling and motion boundaries.
+
+Proofbench is connected as the local synthetic identity verifier under the protected HousingBridge applicant identity page. See [Local Proofbench integration](PROOFBENCH.md) for setup and testing. A hosted integration is a separate phase.
+
+For live customer support, use the approved HousingBridge Crisp Free workspace. Set `HB_CRISP_WEBSITE_ID` to its public Website ID on the Vercel staging deployment to show the hosted chat link on the **Get help using HousingBridge** path. Confirm an agent can receive an alert and reply to a synthetic visitor message before closeout. The HUD counselor referral has its own card. [Crisp hosted chat setup](https://help.crisp.chat/en/article/how-to-create-and-customize-a-direct-link-to-your-crisp-chatbox-174pche/)
+
+The owner confirmed that redeeming a six-digit email code on staging completes sign-in. The Resend test sender is configured for the owner’s test inbox.
+
+Next, review the 50-state directory, renter guide, and sign-up and sign-in pages in the local production preview. Test first-time live enrolment when reviewing a staging deployment with an approved test inbox. The footer’s **Product demo** link leads to the sandbox workflows and the fictional catalog at `/demo-programmes`.
+
 Use `C:\Users\joema\Projects\HousingBridge`. Local `master` holds unpushed checkpoints `19e3ee9` (Phase 2), `c26eebc` (Phase 3A), `d956afa` (Phase 3B), `eb6edf7` (Phase 3C), `f4ebc32` (Phase 4A), `26684a4` (Phase 4B), `5016b5e` (Phase 5A), `420542f` (Phase 5B), `6ef9985` (Phase 5C), `618baa0` (Phase 6A), and `4d7beb3` (Phase 6B) above baseline `50bdbb2`. The local checkpoint following `4d7beb3` completes the **mobile and desktop usability pass**. Always check both tracked and untracked files before editing, and check port `3000` availability before starting a server.
 
 The prototype now includes public discovery and screening, server-backed synthetic account onboarding with simulated email/phone verification, revocable expiring `HttpOnly` sessions (`/account`, `/verify-email`, `/verify-phone`, `/sessions`), single-use digest-backed sandbox return keys, role-protected `/workspace/applicant`, `/workspace/applicant/profile`, `/workspace/applicant/identity`, `/workspace/applicant/draft`, `/workspace/applicant/draft/review`, `/workspace/applicant/draft/receipt`, `/workspace/landlord`, `/workspace/landlord/requests`, and `/workspace/landlord/requests/[requestId]` routes (up to 100% synthetic profile completion plus account- & agency-scoped synthetic drafts, optional sample supporting-document checklists, review, declaration, owner-only submitted receipts, and applicant-initiated synthetic landlord verification requests, pending withdrawal/resend with retained history, and responses), openly browsable synthetic role demo portals, a bilingual SQLite anonymous draft workspace (`hb_draft_session` kept separate from `hb_account_session`), and canned Support. [Master context](MASTER_CONTEXT.md) · [Progress and validation](PROGRESS.md)
@@ -14,7 +24,11 @@ The prototype now includes public discovery and screening, server-backed synthet
 
 ## Next assignment
 
-1. **Owner review of the synthetic demo**. The local production preview serves the checkpoint following `a7b76fe`. Follow the [tester walkthrough](DEMO_WALKTHROUGH.md) to reproduce the journey. Public hosting is a separate owner decision.
+The online demo uses the dedicated `housingbridge-staging` Hobby project on Vercel. The project firewall challenges every request path. The canonical staging environment keeps `HB_STAGING_DATABASE_URL` server-only and sets `HB_STAGING_PUBLIC=1` and `HB_PILOT_ENABLED=1` in the project's Production environment. Preview deployments use their own settings. Deploy from the linked project with `--regions arn1` to match the existing Supabase region. Use `--skip-domain` during candidate testing, then promote the verified deployment to the [staging domain](https://housingbridge-staging.vercel.app/). Retest the mobile Sign in and Sign up links, pilot email sign-in, and synthetic draft save and resume after changes.
+
+The Supabase schema migration contains the two private staging snapshot rows and RLS grants. The staging login was configured separately with a SCRAM verifier. Each write preserves the existing SQLite validation and uses a revision check in Postgres to retry competing writes. Staging data starts empty and the compressed snapshots are individually limited to 512 KiB. Use the existing local SQLite workflow for local development.
+
+1. **Connect the sign-in pilot**. Use the [setup guide](PILOT_SIGN_IN.md) to configure the pilot origin, Supabase project, Google client, email delivery, and optional Twilio Verify service. Verify real provider delivery before inviting testers. The sample rental assistance demo remains available through the [tester walkthrough](DEMO_WALKTHROUGH.md).
 2. **Later milestones (only when authorized)**:
    - Decide whether a user-initiated anonymous-draft claim flow into `account_application_drafts` is wanted, or continue keeping `hb_account_session` and `hb_draft_session` permanently separate.
    - Plan authorized external OAuth/Login.gov, password & key-loss/account recovery, hosted identity proofing, document uploads, and PostgreSQL/Prisma migration.

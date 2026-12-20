@@ -70,7 +70,7 @@ export async function ApplicantDraftReceiptView({
 }) {
   await requireSandboxRole("applicant");
   const token = (await cookies()).get(accountCookie)?.value ?? "";
-  const result = accountStore().getApplicantAccountReceipt(token, requestedId);
+  const result = await accountStore().getApplicantAccountReceipt(token, requestedId);
 
   if (!result.ok) {
     if (result.reason === "role" || result.reason === "forbidden") {
@@ -81,7 +81,7 @@ export async function ApplicantDraftReceiptView({
 
   const { account, session, receipt, completionPercent } = result;
   const landlordRequestRes = receipt
-    ? accountStore().getApplicantLandlordRequest(token, receipt.id)
+    ? await accountStore().getApplicantLandlordRequest(token, receipt.id)
     : undefined;
   const landlordRequest = landlordRequestRes?.ok ? landlordRequestRes.request : null;
   const landlordHistory = landlordRequestRes?.ok ? landlordRequestRes.history : [];

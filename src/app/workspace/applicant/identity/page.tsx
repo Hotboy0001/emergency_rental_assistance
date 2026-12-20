@@ -9,5 +9,6 @@ export default async function ApplicantIdentityPage({
 }) {
   const params = await searchParams;
   const notice = typeof params.notice === "string" ? params.notice : undefined;
-  return <ApplicantIdentityView notice={notice} />;
+  const proofbenchNotice = typeof params.proofbench === "string" ? params.proofbench : undefined;
+  return <ApplicantIdentityView notice={notice} proofbenchNotice={proofbenchNotice} />;
 }

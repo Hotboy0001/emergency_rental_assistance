@@ -30,7 +30,7 @@ const noticeMessages: Record<string, string> = {
 export async function ApplicantDraftReviewView({ notice }: { notice?: string }) {
   await requireSandboxRole("applicant");
   const token = (await cookies()).get(accountCookie)?.value ?? "";
-  const result = accountStore().getApplicantAccountDraft(token);
+  const result = await accountStore().getApplicantAccountDraft(token);
 
   if (!result.ok) {
     if (result.reason === "role") {
@@ -42,7 +42,7 @@ export async function ApplicantDraftReviewView({ notice }: { notice?: string }) 
   const { account, session, draft, completionPercent } = result;
   const landlordRequestRes =
     draft?.status === "submitted"
-      ? accountStore().getApplicantLandlordRequest(token, draft.id)
+      ? await accountStore().getApplicantLandlordRequest(token, draft.id)
       : undefined;
   const preset = accountPresets[account.presetId];
   const noticeText = notice && Object.hasOwn(noticeMessages, notice) ? noticeMessages[notice] : "";

@@ -36,8 +36,8 @@ export async function DraftWorkspace({
   const copy = draftMessages[locale];
   const token = (await cookies()).get(draftCookie)?.value;
   const store = token ? draftStore() : undefined;
-  const actor = token ? store?.session(token) : undefined;
-  const draft = token && actor ? store?.read(token) : undefined;
+  const actor = token ? await store?.session(token) : undefined;
+  const draft = token && actor ? await store?.read(token) : undefined;
   const policy = actor && agencies[actor.tenant];
   const completion = draftCompletion(draft);
   const preselectedAgency = isAgency(agency) ? agency : "harbor";

@@ -6,7 +6,7 @@ import { accountStore, type ResolvedAccountSession } from "./store";
 export async function getCurrentSandboxAccount(): Promise<ResolvedAccountSession | undefined> {
   const token = (await cookies()).get(accountCookie)?.value;
   if (!token) return undefined;
-  return accountStore().resolveSession(token);
+  return await accountStore().resolveSession(token);
 }
 
 export async function requireSandboxAccount(): Promise<ResolvedAccountSession> {

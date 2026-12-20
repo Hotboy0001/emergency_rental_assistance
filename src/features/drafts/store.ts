@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { createDemoStore } from "../../lib/staging-demo-store";
 import { isDraftComplete, isUuid, type Agency, type Draft, type DraftInput } from "./config";
 
 type Session = { tenant: Agency; owner: string };
@@ -289,6 +290,12 @@ export function openDraftStore(filename: string) {
 }
 
 let localStore: ReturnType<typeof openDraftStore> | undefined;
-export function draftStore() {
+function getLocalDraftStore() {
   return (localStore ??= openDraftStore(process.env.HB_DRAFT_DB_PATH || ".housingbridge/drafts.sqlite"));
+}
+
+const demoStore = createDemoStore("drafts", openDraftStore, getLocalDraftStore, ["session", "read"]);
+
+export function draftStore() {
+  return demoStore;
 }

@@ -1,5 +1,83 @@
 # HousingBridge progress
 
+## Staging account links restored
+
+The Vercel Production settings for the staging project had `HB_PILOT_ENABLED=0`. Set it to `1`, saved the existing staging availability flag at project level, and redeployed the current source. Vercel marked the deployment ready and assigned the canonical [staging domain](https://housingbridge-staging.vercel.app/).
+
+Codex verified both account links on the live homepage and directory at 390 × 844, opened the sign-in and sign-up pages, and redeemed a six-digit code from the approved test inbox. The code opened the protected account, and signing out returned to the sign-in page. All six local pilot auth tests passed.
+
+## Header and hero refinement
+
+Promoted Vercel deployment `dpl_HeyLe874VAwcBBhtySBet2RpK3dx` to the [main staging domain](https://housingbridge-staging.vercel.app/) using the existing staging environment settings. Vercel confirmed that the domain points to the new deployment. The preceding deployment was `dpl_6EPY7KYgaM3fAFaRh1gDG4RcaoH3`.
+
+Kept the top navigation on one row with a keyboard-operable Menu on narrow screens. The homepage search now aligns the state label, select, and submit button in one bordered group. The hero shows the full photo inside a frame, with a separate caption row. The public palette uses `#25312C` ink with the existing display and body fonts.
+
+Codex independently passed lint, type-checking, the production build, and both homepage motion tests. Local production Chromium verified the layout and Nebraska filter at 320 × 700, 390 × 844, 618 × 565, and 1280 × 800. Vercel marked the [updated protected preview](https://housingbridge-staging-4uhx697t2-hotboy.vercel.app/) ready. The preview URL timed out from the verification machine, so hosted rendering still needs a device check.
+
+## Public frontend redesign
+
+Made state search the primary action on the homepage, added a direct emergency shelter link, and simplified the help topics and 50-state directory into scannable rows. Reused the entrance photo. Installed the two requested design skills from pinned commits after reviewing their files.
+
+Codex independently passed lint, type-checking, all 43 unit tests, and the production build. A local production Chromium check at 320, 390, and 1280 pixels verified reduced motion, state selection and the Nebraska provider link, all 50 directory entries, and keyboard navigation to housing counseling. Reviewed the mobile and desktop screenshots.
+
+Vercel built the redesign and marked the [frontend preview](https://housingbridge-staging-lsvmryp6h-hotboy.vercel.app/) ready. Vercel sign-in protects this deployment. It uses the Preview environment for public UI testing. The canonical staging domain remains assigned to its previous deployment.
+
+## Local Proofbench integration
+
+Connected the protected HousingBridge applicant identity page to Proofbench’s sandbox invitation and status endpoints. Proofbench keeps the synthetic evidence and reviewer notes. HousingBridge reads only the check ID and status and does not use them to change eligibility or profile progress.
+
+Codex independently verified the cross-app handoff in Chromium, including the signed-out guard, invitation exchange, status refresh, resume, and tenant isolation. Both Proofbench workspace tests passed after correcting an event handler for the optional ID-back sample button. HousingBridge lint, type-checking, all 43 unit tests, and the production build passed. The integration is configured for local testing only.
+
+## Homepage motion
+
+Added homepage-only Lenis wheel smoothing, GSAP photo parallax, and a lazy React Three Fiber house by the renter guide. Touch devices retain native scrolling and lightweight CSS parallax, and reduced motion disables the enhancements. Codex verified lint, type-checking, the production build, 43 unit tests, and two focused Chromium tests. A separate production Chromium check verified desktop wheel parallax, viewport-triggered WebGL, and cleanup on navigation to support and pilot sign-in.
+
+## Frontend skill setup
+
+Installed the five requested Vercel, GreenSock, and React Three Fiber skills in `.agents/skills/` and recorded their upstream commits in `skills-lock.json`. Updated `AGENTS.md` with public-only motion, cleanup, reduced-motion, and supply-chain rules. Verified all five skill entrypoints, type-checking, and lint.
+
+## Help topics and customer support
+
+Added eight homepage help topics and separate paths for HUD housing counseling, HousingBridge site support, and local 211 referrals. Codex verified the production build, targeted lint, and browser navigation at 390 and 1280 pixels. Live support messaging awaits an approved team inbox. [Crisp setup and two-seat free plan](https://help.crisp.chat/en/article/getting-started-with-the-free-plan-1rjhsh5/)
+
+Added the configuration for a hosted Crisp chat link on the staging contact page. Verified targeted lint and the production build, and checked that a valid public Website ID renders the support link while an invalid ID keeps the existing fallback. The homepage loads no Crisp assets. Deployment, inbox delivery, the owner's notification, and the agent reply remain pending Crisp workspace sign-in.
+
+## National directory and account screens
+
+Added coverage for all 50 states using HUD’s official state links alongside the existing focused resources. Added a renter guide and homepage steps, scroll-driven photo parallax and decorative 3D motion, and separate passwordless sign-in and sign-up screens. Sign-in requests email codes for existing accounts, while sign-up can start enrolment. Both pages use Google’s official button artwork.
+
+Codex verified lint, the production build including TypeScript, and 43 unit tests. Local production browser checks verified 50 unique state entries, filters, guide navigation, the Google image and email form, sign-in and sign-up links at 390 and 1280 pixels, and that the scroll effects stop under reduced motion. First-time account creation through the live provider remains to be tested on staging. The local preview uses `http://localhost:3108/`, the configured pilot origin.
+
+## Public directory redesign
+
+The public homepage and state directory now point renters to providers in Alaska, Arizona, Nebraska, Ohio, Utah, and Washington, with a link to 211 for other areas. The state selector uses only the selected state in the URL. The fictional catalog and its saved links now use `/demo-programmes`, accessible through **Product demo**. The main sign-in link opens the configured HousingBridge pilot. The owner verified that a six-digit email code completed sign-in on the prior live preview.
+
+Codex verified lint, the production build including TypeScript, and 42 unit tests. The local production build displayed the correct state result and fit the homepage state cards at widths of 320, 390, and 1280 pixels. Codex also verified that the main sign-in link opens the pilot with Google and email code controls. The redesign is available locally at `http://127.0.0.1:3110/`.
+
+Six focused browser checks passed across the initial run and rerun, including the public directory, fictional directory, and Support layout. The longer Cedar City sandbox journey timed out in development and reached the submitted receipt in production, then timed out waiting for the landlord-share confirmation. The full sandbox journey remains unverified in this pass.
+
+## Staging sign-in provider setup
+
+On December 18, Google accepted the staging OAuth setup, the approved Gmail account appeared under Test users, and the dedicated Supabase Auth endpoint redirected to Google. A Resend sending-only key was created. Supabase's SMTP settings did not persist on the first attempt, and the browser lost connectivity and requested reauthentication. The email templates still need to be switched to six-digit codes. Five focused tests passed, including rejection of disabled email-code requests. The Google-only deployment can use `HB_PILOT_EMAIL_ENABLED=0` until email delivery is verified.
+
+Vercel promoted the Google-only deployment to the canonical staging host. The browser connection interrupted the final OAuth callback check. The staging firewall was not changed.
+
+The owner saved the Resend SMTP credential. Codex verified both Supabase code templates after reload, updated the Email provider from eight to six digits after inspecting a test delivery, and verified that Resend delivered a new six-digit code from a direct Supabase request to the approved test inbox. Vercel promoted the staging build with email sign-in enabled (`dpl_6EPY7KYgaM3fAFaRh1gDG4RcaoH3`). The canonical `/pilot` URL timed out during browser and HTTP checks, so live code redemption remains pending.
+
+Created a separate Free Plan `HousingBridge Staging Auth` project in `favour`. Configured and verified the canonical Vercel site URL and its exact `/pilot/callback` redirect. Added the dedicated Auth project URL and publishable key to Vercel's staging settings. The existing four pilot action tests passed. Supabase has Email enabled and Google disabled. The stock email template contains a sign-in link. This Free project requires custom SMTP or a Send Email hook before sending codes. A dedicated Google Cloud project was created for OAuth setup. Both live sign-in methods are pending provider configuration and browser verification.
+
+An unpromoted Vercel build rendered both pilot sign-in controls behind the browser challenge and redirected signed-out visits to `/pilot/account` back to `/pilot`. The canonical staging domain still serves the synthetic demo deployment.
+
+## December 17, 2026 Vercel staging
+
+Created the private `housingbridge_staging` schema and independently checked that anonymous and authenticated API roles have no schema access and the staging login has no table access in `public`, `auth`, or `storage`. The staging adapter stores separate, bounded snapshots and uses PostgreSQL revision checks for competing writes. The scoped role connected using the official Supabase root certificate and verified TLS. Lint, typecheck, the optimized build, and all 41 unit tests passed. Local browser regression attempts against the remote pooler encountered timeouts.
+
+Deployed the synthetic demo to [HousingBridge staging](https://housingbridge-staging.vercel.app/). Vercel published a project-only rule that challenges all request paths. Independent hosted browser verification on the promoted deployment showed the Vercel checkpoint before the home page. A synthetic Cedar City draft saved at revision 2 with two months and a $1,800 balance. Signing out and using a single-use return key in a fresh session reopened the identical draft with those saved values. The Google/email pilot is disabled on this staging project.
+
+## December 17, 2026 online demo preview
+
+The signed-in Cloudflare account showed no configured domain. Cloudflare Quick Tunnel registration timed out on two attempts, and direct requests to the tunnel API and Turnstile host also timed out from this machine. A public URL and live widget are pending. The separate local gate passed an independent production-origin smoke test with a mocked Turnstile provider. That test verified the gate on pages and assets, denial of unauthenticated writes, rejection of invalid tokens and mismatched host or action, fail-closed behavior on provider error, secure clearance cookies, and normal application access after simulated verification. The sign-in pilot was disabled during the check and the test used isolated SQLite paths.
+
 ## Checkout and active phase
 
 On December 5, 2026, local `master` holds owner-authorized unpushed checkpoints ahead of baseline `50bdbb2`:
@@ -18,6 +96,14 @@ On December 5, 2026, local `master` holds owner-authorized unpushed checkpoints 
 
 The **mobile (`390 × 844`) and desktop (`1280 × 800`) usability pass** is independently verified and recorded in the local checkpoint following `4d7beb3`. No commits were pushed. [Handover](HANDOVER.md)
 
+## Google and email-code sign-in pilot
+
+Added a separately configured HousingBridge pilot account with Google OAuth, one-time email codes, and optional account-bound SMS verification through a Supabase phone factor. The pilot uses a server-managed cookie scoped to /pilot. Sample applicant and landlord accounts still use their existing sandbox sessions and SQLite database. [Pilot setup](PILOT_SIGN_IN.md)
+
+Verified lint, typecheck, all 39 unit tests, and a production build. Chromium checked the pilot entry, signed-out redirects, and the Google PKCE handoff with a mocked provider destination, then passed two sample-flow tests with the pilot disabled. Live Google sign-in, email delivery, and SMS delivery are pending provider configuration.
+
+The owner confirmed the existing Free-plan Supabase project for the pilot. The signup and returning-user email templates were saved with the one-time-code variable, and the exact local callback was added to the allowed redirects. The local pilot is running. Live code delivery and sign-in remain to be verified with a project-team email address. Google still requires OAuth credentials. Phone MFA stays disabled on Free.
+
 ## Synthetic demo readiness verification
 
 Codex reviewed the pending demo changes and independently ran lint, non-incremental typecheck, all 35 unit tests, and a production build. Four focused Chromium tests passed against the production build with isolated SQLite databases. They cover the mobile and desktop applicant-to-landlord journey, actual clipboard copy and manual fallback, response visibility, the Cedar City handoff, role boundaries, and request withdrawal and resend.
@@ -25,6 +111,8 @@ Codex reviewed the pending demo changes and independently ran lint, non-incremen
 The loopback preview started on port 3107 with separate synthetic account and draft databases under `.housingbridge/demo-preview`. The homepage, registration, and privacy routes returned HTTP 200. The [tester walkthrough](DEMO_WALKTHROUGH.md) records the preview link, sample inputs, expected results, automated check, and restart commands. The verified demo changes are recorded in the local checkpoint following `a7b76fe`.
 
 On December 13, 2026, the receipt disclosure was corrected to describe optional synthetic landlord verification alongside the simulated-submission notice. The tester walkthrough now uses the $2,000–$3,500 income band, a compatible confirmation note, and the visible route from the receipt to the applicant workspace and back. Lint, non-incremental typecheck, and the production build passed. Both focused Chromium tests passed in 45.8 seconds against a separate production instance with isolated SQLite. The complete Cedar City journey ran at 390 × 844 and 1280 × 800. The second test rechecked programme handoff, draft preservation, and fallback.
+
+The full Chromium suite passed on demo checkpoint `985baff`. Playwright ran all 21 browser tests in 5.4 minutes against the production build with a separate loopback server on port 3106 and fresh synthetic account and draft SQLite databases. The owner preview on port 3107 returned HTTP 200 during the run.
 
 ## Implemented in the mobile and desktop usability pass
 

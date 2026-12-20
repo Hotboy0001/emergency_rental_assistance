@@ -31,7 +31,7 @@ if ($LASTEXITCODE -eq 0) {
 
 ## Part 1 — Applicant: Discover a programme, screen eligibility, and submit
 
-1. **Find a programme (`/`)**: Start on the homepage, open **Find assistance**, and pick a fictional programme that is accepting drafts (such as **Harbor County Rental Stability Program** or **Cedar City Housing Relief Fund**).
+1. **Find a programme (`/demo-programmes`)**: From the footer, open **Product demo**, then **Browse all sample programmes**. Pick a fictional programme that is accepting drafts, such as **Harbor County Rental Stability Program** or **Cedar City Housing Relief Fund**.
 2. **Check sample eligibility (`/eligibility`)**: Click **Check preliminary eligibility**, enter a household of 2, monthly income of $2,400, loss of income, 2 months of outstanding rent, and $2,400 in past-due rent. Click **Check sample eligibility**.
 3. **Create a sample applicant account (`/register`)**: From a matching result (or programme details), click **Create sample account to apply**. Pass the simulated security check, choose **Avery J. Morgan · Applicant** (or **Jordan Lee · Applicant**), select any demo sign-in button, and click **Create fresh sample account**.
 4. **Verify contact channels**: Click **Confirm sample email**, then **Confirm sample phone**. On `/account`, click **Open protected applicant workspace**. *(Optional: generate and save a single-use sandbox return key on `/account` if you plan to sign out and return later.)*
@@ -42,7 +42,7 @@ if ($LASTEXITCODE -eq 0) {
 
 ## Part 2 — Landlord: Copy your landlord ID and respond
 
-6. **Create a sample landlord account**: In your second (private/incognito) browser window, open **Sign in** → **Create an account**, pass the simulated check, select **Taylor R. Chen · Landlord**, choose a demo provider, and create + confirm email/phone.
+6. **Create a sample landlord account**: In your second (private/incognito) browser window, open **Product demo** → **Create a demo account**, pass the simulated check, select **Taylor R. Chen · Landlord**, choose a demo provider, and create + confirm email/phone.
 7. **Copy your Landlord Account ID (`/workspace/landlord`)**: Click **Open protected landlord workspace**, then click **Copy landlord ID** (if your browser blocks automatic clipboard access over plain HTTP, select and copy the highlighted `acct-...` field shown beneath the button).
 
 ## Part 3 — Share, respond, and check the outcome

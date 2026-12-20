@@ -51,16 +51,16 @@ export default async function AccountPage({
   const preset = accountPresets[account.presetId];
   const progress = accountOnboardingPercent(account);
   const expiresIso = new Date(session.expiresAt * 1000).toISOString();
-  const hasActiveReturnKey = accountStore().hasActiveReturnKey(account.id);
+  const hasActiveReturnKey = await accountStore().hasActiveReturnKey(account.id);
   const token = (await cookies()).get(accountCookie)?.value ?? "";
   const applicantDraft =
-    account.role === "applicant" ? accountStore().getApplicantAccountDraft(token) : undefined;
+    account.role === "applicant" ? await accountStore().getApplicantAccountDraft(token) : undefined;
   const submittedReceipt =
     applicantDraft?.ok && applicantDraft.draft?.status === "submitted"
       ? applicantDraft.draft
       : null;
   const landlordStatusRes = submittedReceipt
-    ? accountStore().getApplicantLandlordRequest(token, submittedReceipt.id)
+    ? await accountStore().getApplicantLandlordRequest(token, submittedReceipt.id)
     : undefined;
 
   return (

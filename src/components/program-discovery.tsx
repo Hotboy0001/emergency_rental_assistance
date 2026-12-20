@@ -74,7 +74,7 @@ function ProgramDirectoryInner({
     if (next.county) query.set("county", next.county);
     if (next.zip) query.set("zip", next.zip);
     const qs = query.toString();
-    const target = qs ? `/find-assistance?${qs}` : "/find-assistance";
+    const target = qs ? `/demo-programmes?${qs}` : "/demo-programmes";
     window.history.replaceState(null, "", target);
   }
 

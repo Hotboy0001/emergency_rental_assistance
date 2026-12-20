@@ -28,7 +28,7 @@ const setupEntries = Object.entries(applicantSetupPresets);
 export async function ApplicantProfileView({ notice }: { notice?: string }) {
   await requireSandboxRole("applicant");
   const token = (await cookies()).get(accountCookie)?.value ?? "";
-  const result = accountStore().getApplicantProfile(token);
+  const result = await accountStore().getApplicantProfile(token);
 
   if (!result.ok) {
     if (result.reason === "role") {

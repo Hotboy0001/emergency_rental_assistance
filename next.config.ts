@@ -11,7 +11,10 @@ const config: NextConfig = {
       {key:"Referrer-Policy",value:"strict-origin-when-cross-origin"},
       {key:"Permissions-Policy",value:"camera=(), microphone=(), geolocation=()"},
       {key:"Content-Security-Policy",value:"frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"},
-    ]}];
+    ]}, {
+      source: "/pilot/:path*",
+      headers: [{ key: "Cache-Control", value: "private, no-store" }],
+    }];
   },
 };
 export default config;

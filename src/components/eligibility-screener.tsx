@@ -174,7 +174,7 @@ function EligibilityScreenerInner({ initialProgram }: { initialProgram: ProgramI
             <button type="submit" className="button" disabled={!hydrated}>
               Check sample eligibility
             </button>
-            <Link className="button secondary" href="/find-assistance">
+            <Link className="button secondary" href="/demo-programmes">
               Browse directory
             </Link>
           </div>

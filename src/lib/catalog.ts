@@ -1,13 +1,13 @@
 export const publicPages = {
-  about: ["About HousingBridge", "HousingBridge is an independent Emergency Rental Assistance prototype using fictional agencies and synthetic records."],
-  "find-assistance": ["Find rental assistance", "Search fictional sample programmes by state, county, or ZIP code to explore how local availability and policies work."],
+  about: ["About HousingBridge", "HousingBridge is an independent directory of rental assistance and housing resources."],
+  "demo-programmes": ["Demo programme directory", "Use the state, county, or ZIP filters to browse fictional programmes for the product demo."],
   eligibility: ["Preliminary eligibility", "Test synthetic household details against fictional agency policies. Demonstration screening only — not an official determination."],
-  "how-it-works": ["How it works", "Search fictional programmes, check preliminary sample eligibility, save a draft application, and track simulated status."],
-  faq: ["Frequently asked questions", "Answers about using the HousingBridge prototype."],
-  contact: ["Contact and support", "Open the support widget to try the sample conversation and assisted verification pathway."],
-  privacy: ["Privacy and transparency", "How HousingBridge handles browser-only simulations and server-side SQLite draft storage for synthetic prototype data."],
-  terms: ["Terms of use", "HousingBridge is an independent demonstration. Fictional programmes and sample statuses carry no government affiliation, benefit decision, or payment commitment."],
-  accessibility: ["Accessibility statement", "The prototype targets WCAG 2.1 AA and includes keyboard navigation, visible focus and reduced-motion support."],
+  "how-it-works": ["How it works", "Find a provider in your state and contact them directly about rental assistance."],
+  faq: ["Frequently asked questions", "Find out how to use the directory and contact a provider."],
+  contact: ["Get housing support", "Find someone near you who can help you explore your options."],
+  privacy: ["Privacy and transparency", "How HousingBridge handles directory filters, sign-in, and demo data."],
+  terms: ["Terms of use", "HousingBridge provides information about housing resources. Each provider manages its own services."],
+  accessibility: ["Accessibility statement", "HousingBridge targets WCAG 2.1 AA and includes keyboard navigation, visible focus and reduced-motion support."],
   "program-details": ["Program details", "Review fictional agency service areas, availability status, income thresholds, and sample documentation rules."],
 } as const;
 

@@ -1,0 +1,107 @@
+export const housingHelpUrl = "https://www.211.org/get-help/housing-expenses";
+export const emergencyRentHelpUrl = "https://www.usa.gov/emergency-pay-rent";
+export const counselorDirectory = "https://www.hud.gov/program_offices/housing/nationally_hud_approved_housing_counseling_agenciesdirectory";
+
+const localResources = [
+  {
+    code: "AK",
+    state: "Alaska",
+    provider: "Alaska Housing Finance Corporation",
+    description: "Learn how to apply for rental assistance and find local housing offices, application packets, and waitlist information.",
+    url: "https://www.ahfc.us/tenants/how-to-apply-rental-assistance",
+  },
+  {
+    code: "AZ",
+    state: "Arizona",
+    provider: "HUD Arizona",
+    description: "Find Arizona rent relief and eviction resources, housing counselors, and local public housing authorities.",
+    url: "https://www.hud.gov/states/arizona/",
+  },
+  {
+    code: "NE",
+    state: "Nebraska",
+    provider: "Nebraska Investment Finance Authority",
+    description: "The statewide Emergency Rental Assistance program has ended. NIFA directs renters to Nebraska FindHelp for local support by ZIP code.",
+    url: "https://www.nifa.org/emergency-rental-assistance",
+  },
+  {
+    code: "OH",
+    state: "Ohio",
+    provider: "Ohio Department of Development",
+    description: "Find out how to contact a local agency for housing or emergency assistance through Ohio’s Office of Housing Support.",
+    url: "https://development.ohio.gov/individual/housing-and-homelessness/housing-and-rental-assistance",
+  },
+  {
+    code: "UT",
+    state: "Utah",
+    provider: "Utah Department of Workforce Services",
+    description: "Read about Utah’s Emergency Assistance for eligible families facing a housing crisis and how to contact the department.",
+    url: "https://jobs.utah.gov/customereducation/services/financialhelp/family/homeless.html",
+  },
+  {
+    code: "WA",
+    state: "Washington",
+    provider: "Washington 211",
+    description: "Search a statewide directory of local services for rent, utilities, housing, and other essential needs.",
+    url: "https://wa211.org/",
+  },
+] as const;
+
+// State pages listed at https://www.hud.gov/states.
+const hudStates = [
+  ["AL", "Alabama"],
+  ["AR", "Arkansas"],
+  ["CA", "California"],
+  ["CO", "Colorado"],
+  ["CT", "Connecticut"],
+  ["DE", "Delaware"],
+  ["FL", "Florida"],
+  ["GA", "Georgia"],
+  ["HI", "Hawaii"],
+  ["ID", "Idaho"],
+  ["IL", "Illinois"],
+  ["IN", "Indiana"],
+  ["IA", "Iowa"],
+  ["KS", "Kansas"],
+  ["KY", "Kentucky"],
+  ["LA", "Louisiana"],
+  ["ME", "Maine"],
+  ["MD", "Maryland"],
+  ["MA", "Massachusetts"],
+  ["MI", "Michigan"],
+  ["MN", "Minnesota"],
+  ["MS", "Mississippi"],
+  ["MO", "Missouri"],
+  ["MT", "Montana"],
+  ["NV", "Nevada"],
+  ["NH", "New Hampshire"],
+  ["NJ", "New Jersey"],
+  ["NM", "New Mexico"],
+  ["NY", "New York"],
+  ["NC", "North Carolina"],
+  ["ND", "North Dakota"],
+  ["OK", "Oklahoma"],
+  ["OR", "Oregon"],
+  ["PA", "Pennsylvania"],
+  ["RI", "Rhode Island"],
+  ["SC", "South Carolina"],
+  ["SD", "South Dakota"],
+  ["TN", "Tennessee"],
+  ["TX", "Texas"],
+  ["VT", "Vermont"],
+  ["VA", "Virginia"],
+  ["WV", "West Virginia"],
+  ["WI", "Wisconsin"],
+  ["WY", "Wyoming"],
+] as const;
+
+export const housingResources = [
+  ...localResources,
+  ...hudStates.map(([code, state]) => ({
+    code,
+    state,
+    provider: `HUD ${state}`,
+    description: "Find rental and eviction resources, housing counseling, and contacts for local housing authorities.",
+    url: `https://www.hud.gov/states/${state.toLowerCase().replaceAll(" ", "-")}`,
+  })),
+].sort((a, b) => a.state.localeCompare(b.state, "en-US"));

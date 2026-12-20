@@ -59,7 +59,7 @@ export async function enrollSandboxAccount(formData: FormData) {
   const existingToken = jar.get(accountCookie)?.value;
 
   // Prevent a new enrolment from silently replacing an active account session.
-  if (existingToken && accountStore().resolveSession(existingToken)) {
+  if (existingToken && await accountStore().resolveSession(existingToken)) {
     redirect(`/${mode}?reason=active-session${programQuery}`);
   }
 
@@ -69,7 +69,7 @@ export async function enrollSandboxAccount(formData: FormData) {
     redirect(`/${mode}?reason=invalid${programQuery}`);
   }
 
-  const enrolled = accountStore().enroll(preset, provider);
+  const enrolled = await accountStore().enroll(preset, provider);
   // Set only the account-session cookie; never read or modify hb_draft_session.
   jar.set(accountCookie, enrolled.token, {
     httpOnly: true,
@@ -98,7 +98,7 @@ export async function issueSandboxReturnKey(
   const token = jar.get(accountCookie)?.value ?? "";
   const expectedSessionId = formData.get("sessionId");
 
-  const outcome = accountStore().issueReturnKey(token, expectedSessionId);
+  const outcome = await accountStore().issueReturnKey(token, expectedSessionId);
   if (!outcome.ok) {
     if (outcome.reason === "session") {
       jar.delete(accountCookie);
@@ -129,11 +129,11 @@ export async function returnWithSandboxKey(
   const existingToken = jar.get(accountCookie)?.value;
 
   // Never replace an active session or consume a return key when already signed in.
-  if (existingToken && accountStore().resolveSession(existingToken)) {
+  if (existingToken && await accountStore().resolveSession(existingToken)) {
     redirect(`/sign-in?reason=active-session${programQuery}`);
   }
 
-  const outcome = accountStore().consumeReturnKey(formData.get("returnKey"));
+  const outcome = await accountStore().consumeReturnKey(formData.get("returnKey"));
   if (!outcome.ok) {
     return {
       status: "error",
@@ -161,7 +161,7 @@ export async function confirmSampleEmail(formData: FormData) {
   const requestedProgram = getSupportedDraftProgramId(formData.get("program"));
   const programQuery = requestedProgram ? `&program=${requestedProgram}` : "";
 
-  const outcome = accountStore().confirmEmail(token, expectedSessionId);
+  const outcome = await accountStore().confirmEmail(token, expectedSessionId);
   if (!outcome.ok) {
     if (outcome.reason === "session") {
       jar.delete(accountCookie);
@@ -184,7 +184,7 @@ export async function confirmSamplePhone(formData: FormData) {
   const requestedProgram = getSupportedDraftProgramId(formData.get("program"));
   const programQuery = requestedProgram ? `&program=${requestedProgram}` : "";
 
-  const outcome = accountStore().confirmPhone(token, expectedSessionId);
+  const outcome = await accountStore().confirmPhone(token, expectedSessionId);
   if (!outcome.ok) {
     if (outcome.reason === "session") {
       jar.delete(accountCookie);
@@ -205,7 +205,7 @@ export async function revokeAccountSession(formData: FormData) {
   const renderingSessionId = formData.get("renderingSessionId");
   const target = allowlistedNextPath(formData.get("next"), "/sessions");
 
-  const outcome = accountStore().revokeSession(token, targetSessionId, renderingSessionId);
+  const outcome = await accountStore().revokeSession(token, targetSessionId, renderingSessionId);
 
   if (outcome === "session") {
     jar.delete(accountCookie);
@@ -232,7 +232,7 @@ export async function signOutAccount(formData: FormData) {
   const expectedSessionId = formData.get("sessionId");
   const returnPath = allowlistedNextPath(formData.get("returnTo"), "/account");
 
-  const outcome = accountStore().signOut(token, expectedSessionId);
+  const outcome = await accountStore().signOut(token, expectedSessionId);
   if (outcome === "session") {
     jar.delete(accountCookie);
     redirect("/sign-in?reason=signin-required");
@@ -255,7 +255,7 @@ async function toggleWorkspaceTourForRole(expectedRole: AccountRole, formData: F
     rawCompleted === "true" ? true : rawCompleted === "false" ? false : undefined;
   const workspacePath = `/workspace/${expectedRole}` as const;
 
-  const outcome = accountStore().setWorkspaceTour(
+  const outcome = await accountStore().setWorkspaceTour(
     token,
     expectedRole,
     expectedSessionId,
@@ -292,7 +292,7 @@ export async function saveApplicantProfile(formData: FormData) {
   const expectedSessionId = formData.get("sessionId");
   const profilePath = "/workspace/applicant/profile";
 
-  const outcome = accountStore().saveApplicantProfile(token, expectedSessionId, {
+  const outcome = await accountStore().saveApplicantProfile(token, expectedSessionId, {
     expectedRevision: formData.get("revision"),
     personalPreset: formData.get("personalPreset"),
     locationPreset: formData.get("locationPreset"),
@@ -328,7 +328,7 @@ export async function saveApplicantIdentityVerification(formData: FormData) {
   const expectedSessionId = formData.get("sessionId");
   const identityPath = "/workspace/applicant/identity";
 
-  const outcome = accountStore().saveApplicantIdentityVerification(token, expectedSessionId, {
+  const outcome = await accountStore().saveApplicantIdentityVerification(token, expectedSessionId, {
     expectedRevision: formData.get("revision"),
     documentStatus: formData.get("documentStatus"),
     ownershipStatus: formData.get("ownershipStatus"),
@@ -359,7 +359,7 @@ export async function saveApplicantIdentityVerification(formData: FormData) {
 
 function handleApplicantDraftOutcome(
   jar: Awaited<ReturnType<typeof cookies>>,
-  outcome: ReturnType<ReturnType<typeof accountStore>["startApplicantAccountDraft"]>,
+  outcome: Awaited<ReturnType<ReturnType<typeof accountStore>["startApplicantAccountDraft"]>>,
   successNotice: "started" | "saved" | "reset" | "doc-attached" | "doc-removed"
 ) {
   const draftPath = "/workspace/applicant/draft";
@@ -393,7 +393,7 @@ function handleApplicantDraftOutcome(
 export async function startApplicantAccountDraft(formData: FormData) {
   const jar = await cookies();
   const token = jar.get(accountCookie)?.value ?? "";
-  const outcome = accountStore().startApplicantAccountDraft(
+  const outcome = await accountStore().startApplicantAccountDraft(
     token,
     formData.get("sessionId"),
     formData.get("agency")
@@ -404,7 +404,7 @@ export async function startApplicantAccountDraft(formData: FormData) {
 export async function saveApplicantAccountDraft(formData: FormData) {
   const jar = await cookies();
   const token = jar.get(accountCookie)?.value ?? "";
-  const outcome = accountStore().saveApplicantAccountDraft(token, formData.get("sessionId"), {
+  const outcome = await accountStore().saveApplicantAccountDraft(token, formData.get("sessionId"), {
     expectedDraftId: formData.get("draftId"),
     expectedAgency: formData.get("agency"),
     expectedRevision: formData.get("revision"),
@@ -422,7 +422,7 @@ export async function saveApplicantAccountDraft(formData: FormData) {
 export async function resetApplicantAccountDraft(formData: FormData) {
   const jar = await cookies();
   const token = jar.get(accountCookie)?.value ?? "";
-  const outcome = accountStore().resetApplicantAccountDraft(token, formData.get("sessionId"), {
+  const outcome = await accountStore().resetApplicantAccountDraft(token, formData.get("sessionId"), {
     expectedDraftId: formData.get("draftId"),
     expectedAgency: formData.get("agency"),
     expectedRevision: formData.get("revision"),
@@ -444,8 +444,8 @@ async function handleApplicantDraftDocumentAction(
   };
   const outcome =
     mode === "attach"
-      ? accountStore().attachApplicantAccountDocument(token, formData.get("sessionId"), payload)
-      : accountStore().removeApplicantAccountDocument(token, formData.get("sessionId"), payload);
+      ? await accountStore().attachApplicantAccountDocument(token, formData.get("sessionId"), payload)
+      : await accountStore().removeApplicantAccountDocument(token, formData.get("sessionId"), payload);
   handleApplicantDraftOutcome(jar, outcome, mode === "attach" ? "doc-attached" : "doc-removed");
 }
 
@@ -460,7 +460,7 @@ export async function removeApplicantAccountDocument(formData: FormData) {
 export async function submitApplicantAccountDraft(formData: FormData) {
   const jar = await cookies();
   const token = jar.get(accountCookie)?.value ?? "";
-  const outcome = accountStore().submitApplicantAccountDraft(token, formData.get("sessionId"), {
+  const outcome = await accountStore().submitApplicantAccountDraft(token, formData.get("sessionId"), {
     expectedDraftId: formData.get("draftId"),
     expectedAgency: formData.get("agency"),
     expectedRevision: formData.get("revision"),
@@ -503,7 +503,7 @@ export async function shareSubmittedDraftWithLandlord(formData: FormData) {
   const jar = await cookies();
   const token = jar.get(accountCookie)?.value ?? "";
   const draftId = formData.get("draftId");
-  const outcome = accountStore().shareDraftWithLandlord(token, formData.get("sessionId"), {
+  const outcome = await accountStore().shareDraftWithLandlord(token, formData.get("sessionId"), {
     expectedDraftId: draftId,
     expectedAgency: formData.get("agency"),
     expectedPreviousRequestId: formData.get("expectedPreviousRequestId"),
@@ -550,7 +550,7 @@ export async function withdrawPendingLandlordRequest(formData: FormData) {
   const token = jar.get(accountCookie)?.value ?? "";
   const requestId = formData.get("requestId");
   const draftId = formData.get("draftId");
-  const outcome = accountStore().withdrawApplicantLandlordRequest(token, formData.get("sessionId"), {
+  const outcome = await accountStore().withdrawApplicantLandlordRequest(token, formData.get("sessionId"), {
     expectedRequestId: requestId,
     expectedDraftId: draftId,
     expectedAgency: formData.get("agency"),
@@ -588,7 +588,7 @@ export async function respondToLandlordVerificationRequest(formData: FormData) {
   const jar = await cookies();
   const token = jar.get(accountCookie)?.value ?? "";
   const requestId = formData.get("requestId");
-  const outcome = accountStore().respondToLandlordRequest(token, formData.get("sessionId"), {
+  const outcome = await accountStore().respondToLandlordRequest(token, formData.get("sessionId"), {
     expectedRequestId: requestId,
     expectedApplicantId: formData.get("applicantAccountId"),
     expectedDraftId: formData.get("draftId"),

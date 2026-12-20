@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { createDemoStore } from "../../lib/staging-demo-store";
 import {
   agencies,
   draftCompletion,
@@ -2981,8 +2982,18 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
 }
 
 let localAccountStore: ReturnType<typeof openAccountStore> | undefined;
-export function accountStore() {
+function getLocalAccountStore() {
   return (localAccountStore ??= openAccountStore(
     process.env.HB_ACCOUNT_DB_PATH || process.env.HB_DRAFT_DB_PATH || ".housingbridge/drafts.sqlite"
   ));
+}
+
+const demoStore = createDemoStore("accounts", openAccountStore, getLocalAccountStore, [
+  "resolveSession", "hasActiveReturnKey", "listSessions", "getWorkspaceState", "getApplicantProfile",
+  "getApplicantIdentityVerification", "getApplicantAccountDraft", "getApplicantAccountReceipt",
+  "getApplicantLandlordRequest", "listLandlordVerificationRequests", "getLandlordVerificationRequest",
+]);
+
+export function accountStore() {
+  return demoStore;
 }

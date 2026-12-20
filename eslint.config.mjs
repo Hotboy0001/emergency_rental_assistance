@@ -3,7 +3,7 @@ import typescript from "eslint-config-next/typescript";
 const eslintConfig = [
   ...config,
   ...typescript,
-  { ignores: [".next/**", "next-env.d.ts", "playwright-report/**", "test-results/**"] },
+  { ignores: [".housingbridge/**", ".next/**", "next-env.d.ts", "playwright-report/**", "test-results/**"] },
 ];
 
 export default eslintConfig;

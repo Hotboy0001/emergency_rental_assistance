@@ -2,19 +2,20 @@ import type { Metadata } from "next";
 import "@fontsource/public-sans/400.css";
 import "@fontsource/public-sans/600.css";
 import "@fontsource/public-sans/700.css";
+import "@fontsource/dm-serif-text/latin-400.css";
 import "./site.css";
 import Link from "next/link";
+import { PublicHeader } from "@/components/public-page";
 import { Brand } from "@/components/ui";
-import { Support } from "@/components/support";
+import { getPilotSettings } from "@/features/pilot/config";
 
-export const metadata: Metadata = {title:{default:"HousingBridge",template:"%s | HousingBridge"},description:"Connecting households to housing assistance."};
+export const metadata: Metadata = {title:{default:"HousingBridge — Find help with rent",template:"%s | HousingBridge"},description:"Find rental assistance and housing resources from providers in your state."};
 export default function RootLayout({children}: Readonly<{children: React.ReactNode}>) {
+  const pilotEnabled = Boolean(getPilotSettings());
   return <html lang="en-US"><body>
     <a className="skip" href="#main">Skip to main content</a>
-    <div className="notice">Independent prototype · Sample data only</div>
-    <header className="top"><div className="container header-inner"><Brand/><nav aria-label="Main navigation"><Link href="/find-assistance">Find assistance</Link><Link href="/how-it-works">How it works</Link><Link href="/contact">Get support</Link><Link className="button compact" href="/sign-in">Sign in</Link></nav></div></header>
+    <PublicHeader pilotEnabled={pilotEnabled} />
     <main id="main" tabIndex={-1}>{children}</main>
-    <footer><div className="container footer-inner"><div><Brand/><p>Connecting households to housing assistance.</p></div><nav aria-label="Footer">{[["About","about"],["FAQs","faq"],["Privacy","privacy"],["Terms","terms"],["Accessibility","accessibility"],["Demo portals","demo-portals"]].map(([label,path]) => <Link href={"/"+path} key={path}>{label}</Link>)}</nav></div></footer>
-    <Support/>
+    <footer><div className="container footer-inner"><div><Brand/><p>An independent housing resource directory.</p></div><nav aria-label="Footer">{[["About","about"],["FAQs","faq"],["Privacy","privacy"],["Terms","terms"],["Accessibility","accessibility"],["Product demo","demo-portals"]].map(([label,path]) => <Link href={"/"+path} key={path}>{label}</Link>)}</nav></div></footer>
   </body></html>;
 }

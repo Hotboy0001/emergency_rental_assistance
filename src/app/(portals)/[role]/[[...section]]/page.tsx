@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import { Bell } from "lucide-react";
 import { Profile } from "@/components/demo";
 import { PublicPage, publicStaticParams } from "@/components/public-page";
+import { Support } from "@/components/support";
 import { Action, Empty } from "@/components/ui";
 import { requireSandboxAccount } from "@/features/accounts/session";
 import { agencies, draftCompletion } from "@/features/drafts/config";
@@ -61,9 +62,9 @@ async function SessionDraftSummary() {
   const token = (await cookies()).get(draftCookie)?.value;
   if (!token) return null;
   const store = draftStore();
-  const actor = store.session(token);
+  const actor = await store.session(token);
   if (!actor) return null;
-  const draft = store.read(token);
+  const draft = await store.read(token);
   const policy = agencies[actor.tenant];
   const progress = draftCompletion(draft);
 
@@ -147,7 +148,7 @@ export default async function PortalPage({
               <p>Your sample application moved to review.</p>
               <Link href="/applicant/notifications">See notifications</Link>
               <p>
-                <Link href="/find-assistance">Search fictional assistance programmes</Link>
+                <Link href="/demo-programmes">Search fictional assistance programmes</Link>
               </p>
             </section>
           </div>
@@ -274,6 +275,7 @@ export default async function PortalPage({
         <h1>{overview && role === "applicant" ? "Welcome, Avery" : label}</h1>
         {content}
       </div>
+      <Support />
     </div>
   );
 }
