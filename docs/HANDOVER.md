@@ -4,7 +4,7 @@
 
 The homepage and `/find-assistance` share a renter-first design. Review the compact header, state search, framed hero photo, and 50-state directory on a phone using the protected Vercel preview linked in [Progress](PROGRESS.md). See [Design system](DESIGN_SYSTEM.md) for the public-route styling and motion boundaries.
 
-Proofbench is connected as the local synthetic identity verifier under the protected HousingBridge applicant identity page. See [Local Proofbench integration](PROOFBENCH.md) for setup and testing. A hosted integration is a separate phase.
+Proofbench is the local synthetic identity verifier for the protected applicant workspace. Start both projects to test the checklist and submit a synthetic application after explicit approval. Check one optional-phone programme and the required-phone Oakridge County programme. See [Local Proofbench integration](PROOFBENCH.md) for setup and testing. A hosted integration is a separate phase.
 
 For live customer support, use the approved HousingBridge Crisp Free workspace. Set `HB_CRISP_WEBSITE_ID` to its public Website ID on the Vercel staging deployment to show the hosted chat link on the **Get help using HousingBridge** path. Confirm an agent can receive an alert and reply to a synthetic visitor message before closeout. The HUD counselor referral has its own card. [Crisp hosted chat setup](https://help.crisp.chat/en/article/how-to-create-and-customize-a-direct-link-to-your-crisp-chatbox-174pche/)
 

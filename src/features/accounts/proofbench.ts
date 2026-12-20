@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 
-const statuses = ["created", "in_progress", "processing", "needs_review", "reviewed", "retry_required", "expired"] as const;
+const statuses = ["created", "in_progress", "processing", "needs_review", "reviewed", "approved", "retry_required", "expired"] as const;
 type ProofbenchStatus = typeof statuses[number];
 type Check = { id: string; status: ProofbenchStatus };
 type Settings = { origin: string; key: string };
@@ -47,10 +47,20 @@ export async function getProofbenchCheck(settings: Settings, accountId: string) 
   return parseCheck(await response.json());
 }
 
+export async function readProofbenchStatus(accountId: string) {
+  const settings = await localProofbenchSettings();
+  if (!settings) return "unavailable";
+  try {
+    return (await getProofbenchCheck(settings, accountId))?.status ?? "not_started";
+  } catch {
+    return "unavailable";
+  }
+}
+
 export async function openProofbenchCheck(settings: Settings, accountId: string): Promise<string | null> {
   let check = await getProofbenchCheck(settings, accountId);
   const reference = referenceFor(accountId);
-  if (!check || check.status === "expired" || check.status === "retry_required") {
+  if (!check || check.status === "expired" || check.status === "retry_required" || check.status === "reviewed") {
     const response = await request(settings, "/v1/checks", {
       method: "POST",
       headers: { "Content-Type": "application/json", "Idempotency-Key": reference + "-" + (check?.id ?? "first") },

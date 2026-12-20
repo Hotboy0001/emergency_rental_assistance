@@ -225,7 +225,8 @@ export type AccountDraftSubmitOutcome =
         | "conflict"
         | "revision-conflict"
         | "invalid-input"
-        | "incomplete";
+        | "incomplete"
+        | "verification-required";
     };
 
 export type AccountReceiptOutcome =
@@ -2094,6 +2095,7 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
       expectedAgency: unknown;
       expectedRevision: unknown;
       declaration: unknown;
+      proofbenchApprovedAccountId?: string;
     }
   ): AccountDraftSubmitOutcome {
     const expectedRevision = parseProfileRevision(input.expectedRevision);
@@ -2162,6 +2164,13 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
         if (!isDraftComplete(parsed)) {
           db.exec("ROLLBACK");
           return { ok: false, reason: "incomplete" };
+        }
+
+        if (!resolved.account.emailVerified ||
+            (agencies[current.agency].requiresVerifiedPhone && !resolved.account.phoneVerified) ||
+            input.proofbenchApprovedAccountId !== resolved.account.id) {
+          db.exec("ROLLBACK");
+          return { ok: false, reason: "verification-required" };
         }
 
         const nowIso = new Date(now * 1000).toISOString();

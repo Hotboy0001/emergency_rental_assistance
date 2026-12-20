@@ -12,6 +12,7 @@ import {
   RelatedProtectedDraftLinks,
 } from "./applicant-draft-summary";
 import { accountCookie, accountPresets } from "./config";
+import { readProofbenchStatus } from "./proofbench";
 import { requireSandboxRole } from "./session";
 import { accountStore } from "./store";
 
@@ -23,8 +24,22 @@ const noticeMessages: Record<string, string> = {
   conflict:
     "This protected draft changed in another tab or was already updated on the server. Review the latest saved summary below before submitting.",
   invalid: "One or more draft values do not match the selected fictional agency programme rules.",
+  "verification-required": "Complete the required verification checks before submitting. Your saved draft is still available.",
   "stale-session":
     "That submission came from an earlier or signed-out session. Your draft and current session were not modified.",
+};
+
+const identityStatusLabels: Record<Awaited<ReturnType<typeof readProofbenchStatus>>, string> = {
+  not_started: "Not started",
+  created: "Ready to start",
+  in_progress: "In progress",
+  processing: "Processing",
+  needs_review: "Awaiting review",
+  reviewed: "Reviewed without approval",
+  approved: "Approved",
+  retry_required: "Retry requested",
+  expired: "Expired",
+  unavailable: "Proofbench unavailable",
 };
 
 export async function ApplicantDraftReviewView({ notice }: { notice?: string }) {
@@ -47,6 +62,9 @@ export async function ApplicantDraftReviewView({ notice }: { notice?: string }) 
   const preset = accountPresets[account.presetId];
   const noticeText = notice && Object.hasOwn(noticeMessages, notice) ? noticeMessages[notice] : "";
   const missingFields = draft ? missingDraftFieldLabels(draft) : [];
+  const identityStatus = draft?.status === "draft" ? await readProofbenchStatus(account.id) : "not_started";
+  const phoneRequired = Boolean(draft && agencies[draft.agency].requiresVerifiedPhone);
+  const verified = account.emailVerified && identityStatus === "approved" && (!phoneRequired || account.phoneVerified);
 
   return (
     <div className="container narrow page stack">
@@ -121,6 +139,25 @@ export async function ApplicantDraftReviewView({ notice }: { notice?: string }) 
             showSteps
           />
 
+          <section className="card stack" aria-labelledby="submission-verification-heading">
+            <h2 id="submission-verification-heading">Verification checklist</h2>
+            <p>Complete the required sample checks to submit. You can edit and save this draft while you wait.</p>
+            <ul className="rows">
+              <li>
+                <strong>Sample email:</strong> {account.emailVerified ? "Verified" : <Link href="/verify-email">Verify sample email</Link>}
+              </li>
+              <li>
+                <strong>Proofbench identity:</strong> {identityStatusLabels[identityStatus]}
+                {identityStatus !== "approved" && <> · <Link href="/workspace/applicant/identity">Open identity verification</Link></>}
+              </li>
+              <li>
+                <strong>Sample phone:</strong>{" "}
+                {!phoneRequired ? "Optional for this programme" : account.phoneVerified ? "Verified" : <Link href="/verify-phone">Verify sample phone</Link>}
+              </li>
+            </ul>
+            {identityStatus === "unavailable" && <p>Try again when the local sandbox verifier is available.</p>}
+          </section>
+
           <section className="card stack" aria-labelledby="declaration-submit-heading">
             <h2 id="declaration-submit-heading">Sample declaration and simulated submission</h2>
 
@@ -154,7 +191,7 @@ export async function ApplicantDraftReviewView({ notice }: { notice?: string }) 
               </div>
 
               <div className="actions">
-                <button className="button" type="submit">
+                <button className="button" type="submit" disabled={!verified}>
                   {copy.submit}
                 </button>
                 <Link className="button secondary" href="/workspace/applicant/draft">

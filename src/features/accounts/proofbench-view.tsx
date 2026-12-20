@@ -8,7 +8,8 @@ const labels = {
   in_progress: "In progress",
   processing: "Processing",
   needs_review: "Awaiting review",
-  reviewed: "Review completed",
+  reviewed: "Review completed without approval",
+  approved: "Approved",
   retry_required: "Retry requested",
   expired: "Expired",
 };
@@ -33,7 +34,7 @@ export async function ProofbenchView({ accountId, sessionId, notice }: { account
 
   const check = await getProofbenchCheck(settings, accountId).catch(() => undefined);
   const status = check?.status;
-  const canOpen = check === null || status === "created" || status === "in_progress" || status === "expired" || status === "retry_required";
+  const canOpen = check === null || status === "created" || status === "in_progress" || status === "expired" || status === "retry_required" || status === "reviewed";
 
   return (
     <section className="card stack" aria-labelledby="proofbench-heading">

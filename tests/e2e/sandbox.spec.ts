@@ -1,4 +1,23 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+async function setSampleProofbenchStatus(page: Page, accountId: string, status: "reviewed" | "approved") {
+  expect(accountId).toMatch(/^acct-[0-9a-f-]+$/);
+  const response = await page.request.post(
+    `http://127.0.0.1:43174/v1/checks/by-reference/housingbridge-${accountId}?status=${status}`,
+    { headers: { Authorization: "Bearer synthetic-playwright-proofbench" } },
+  );
+  expect(response.ok()).toBe(true);
+}
+
+async function verifySampleApplicant(page: Page, status: "reviewed" | "approved" = "approved") {
+  await page.goto("/verify-email");
+  const accountId = (await page.locator("main code").innerText()).trim();
+  await page.getByRole("button", { name: "Confirm sample email" }).click();
+  await expect(page).toHaveURL(/\/verify-phone/, { timeout: 15_000 });
+  await setSampleProofbenchStatus(page, accountId, status);
+  await page.goto("/account");
+  return accountId;
+}
 
 function rectsOverlap(
   a: { x: number; y: number; width: number; height: number },
@@ -6,6 +25,56 @@ function rectsOverlap(
 ) {
   return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }
+
+test("Oakridge verification blocks submission while keeping the draft editable", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto("/sign-in");
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+  await page.getByRole("button", { name: "Google · Demo" }).click();
+  await page.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+
+  await page.goto("/workspace/applicant/draft?agency=oakridge");
+  await page.getByRole("button", { name: "Start protected sample draft" }).click();
+  await page.getByLabel("Months of outstanding rent").selectOption("2");
+  await page.getByLabel("Reason for requesting help").selectOption("lost-income");
+  await page.getByLabel("Sample household size").selectOption("2");
+  await page.getByLabel("Synthetic monthly household income").selectOption("2000-3500");
+  await page.getByLabel("Sample past-due rent balance (USD, 0–25,000)").fill("2400");
+  await page.getByLabel("Synthetic applicant profile preset").selectOption("avery-morgan");
+  await page.getByLabel("Synthetic landlord / property preset").selectOption("cedar-commons");
+  await page.getByRole("button", { name: "Save protected draft" }).click();
+  await expect(page).toHaveURL(/notice=saved/);
+  await page.getByRole("link", { name: "Review & simulated submit" }).click();
+
+  const submit = page.getByRole("button", { name: "Submit sample application (Demo)" });
+  await expect(submit).toBeDisabled();
+  await expect(page.getByRole("link", { name: "Verify sample email" })).toBeVisible();
+  const accountId = await verifySampleApplicant(page);
+  await page.goto("/workspace/applicant/draft/review");
+  await expect(submit).toBeDisabled();
+  await page.getByRole("link", { name: "Verify sample phone" }).click();
+  await page.getByRole("button", { name: "Confirm sample phone" }).click();
+  await expect(page).toHaveURL(/\/account/);
+  await page.goto("/workspace/applicant/draft/review");
+  await expect(submit).toBeEnabled();
+  const declaration = page.getByLabel("I understand this is a synthetic prototype draft and not a real assistance application.");
+  await declaration.check();
+
+  await setSampleProofbenchStatus(page, accountId, "reviewed");
+  await submit.click();
+  await expect(page).toHaveURL(/notice=verification-required/);
+  await expect(submit).toBeDisabled();
+  await page.getByRole("link", { name: "Edit draft details" }).click();
+  await expect(page.getByLabel("Sample past-due rent balance (USD, 0–25,000)")).toHaveValue("2400");
+
+  await setSampleProofbenchStatus(page, accountId, "approved");
+  await page.goto("/workspace/applicant/draft/review");
+  await declaration.check();
+  await submit.click();
+  await expect(page).toHaveURL(/\/draft\/receipt\?id=.*notice=submitted/);
+});
 
 test("public directory and sandbox account flow are reachable", async ({ page }, testInfo) => {
   for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
@@ -1783,6 +1852,7 @@ test("protected applicant draft review enforces incomplete, stale, and duplicate
   await page.getByRole("button", { name: "Google · Demo" }).click();
   await page.getByRole("button", { name: "Start fresh sample account" }).click();
   await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+  const reviewAccountId = await verifySampleApplicant(page, "reviewed");
 
   await page.getByRole("button", { name: "Generate sandbox return key" }).click();
   const averyReturnKey =
@@ -1802,6 +1872,11 @@ test("protected applicant draft review enforces incomplete, stale, and duplicate
   await page.getByRole("link", { name: "Review & simulated submit" }).click();
   await expect(page).toHaveURL(/\/workspace\/applicant\/draft\/review/, { timeout: 15_000 });
   await expect(page.getByTestId("review-missing-fields")).toBeVisible();
+  await expect(page.getByText("Reviewed without approval", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Submit sample application (Demo)" })).toBeDisabled();
+  await setSampleProofbenchStatus(page, reviewAccountId, "approved");
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Submit sample application (Demo)" })).toBeEnabled();
   await page
     .getByLabel(
       "I understand this is a synthetic prototype draft and not a real assistance application."
@@ -2023,6 +2098,7 @@ test("protected applicant draft checklist attaches and removes sample documents,
   await page.getByRole("button", { name: "Google · Demo" }).click();
   await page.getByRole("button", { name: "Start fresh sample account" }).click();
   await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+  await verifySampleApplicant(page);
 
   await page.getByRole("button", { name: "Generate sandbox return key" }).click();
   const averyReturnKey =
@@ -2270,6 +2346,7 @@ test("protected sandbox landlord requests share submitted lease and arrears deta
     await page.getByRole("button", { name: "Google · Demo" }).click();
     await page.getByRole("button", { name: "Start fresh sample account" }).click();
     await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+    await verifySampleApplicant(page);
 
     await page.getByRole("button", { name: "Generate sandbox return key" }).click();
     const averyReturnKey =
@@ -2560,6 +2637,7 @@ test("protected sandbox landlord requests support pending withdrawal, deny previ
     await page.getByRole("button", { name: "Google · Demo" }).click();
     await page.getByRole("button", { name: "Start fresh sample account" }).click();
     await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+    await verifySampleApplicant(page);
 
     await page.goto("/workspace/applicant/draft");
     await page.getByLabel("Supported fictional programme", { exact: true }).selectOption("cedar");
@@ -2847,6 +2925,7 @@ test("first-time user journey works cleanly across mobile (390x844) and desktop 
       await appPage.getByRole("button", { name: "Google · Demo" }).click();
       await appPage.getByRole("button", { name: "Create fresh sample account" }).click();
       await expect(appPage).toHaveURL(/\/verify-email/);
+      await setSampleProofbenchStatus(appPage, (await appPage.locator("main code").innerText()).trim(), "approved");
       await appPage.getByRole("button", { name: "Confirm sample email" }).click();
       await expect(appPage).toHaveURL(/\/verify-phone/);
       await appPage.getByRole("button", { name: "Confirm sample phone" }).click();

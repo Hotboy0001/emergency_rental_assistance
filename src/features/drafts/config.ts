@@ -1,7 +1,7 @@
 export const agencies = {
-  harbor: { name: "Harbor County", maxMonths: 6, reasons: ["lost-income", "unexpected-expense"] },
-  cedar: { name: "Cedar City", maxMonths: 3, reasons: ["lost-income"] },
-  oakridge: { name: "Oakridge County", maxMonths: 4, reasons: ["lost-income", "unexpected-expense"] },
+  harbor: { name: "Harbor County", maxMonths: 6, reasons: ["lost-income", "unexpected-expense"], requiresVerifiedPhone: false },
+  cedar: { name: "Cedar City", maxMonths: 3, reasons: ["lost-income"], requiresVerifiedPhone: false },
+  oakridge: { name: "Oakridge County", maxMonths: 4, reasons: ["lost-income", "unexpected-expense"], requiresVerifiedPhone: true },
 } as const;
 
 export type Agency = keyof typeof agencies;

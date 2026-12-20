@@ -11,6 +11,7 @@ import {
   isAuthProvider,
   type AccountRole,
 } from "./config";
+import { readProofbenchStatus } from "./proofbench";
 import { accountStore } from "./store";
 
 type SafeAccountPath =
@@ -460,11 +461,22 @@ export async function removeApplicantAccountDocument(formData: FormData) {
 export async function submitApplicantAccountDraft(formData: FormData) {
   const jar = await cookies();
   const token = jar.get(accountCookie)?.value ?? "";
-  const outcome = await accountStore().submitApplicantAccountDraft(token, formData.get("sessionId"), {
-    expectedDraftId: formData.get("draftId"),
+  const store = accountStore();
+  const sessionId = formData.get("sessionId");
+  const draftId = formData.get("draftId");
+  const current = await store.getApplicantAccountDraft(token);
+  let proofbenchApprovedAccountId: string | undefined;
+  if (current.ok && current.session.sessionId === sessionId && current.draft?.status === "draft" &&
+      current.draft.id === draftId && current.account.emailVerified &&
+      await readProofbenchStatus(current.account.id) === "approved") {
+    proofbenchApprovedAccountId = current.account.id;
+  }
+  const outcome = await store.submitApplicantAccountDraft(token, sessionId, {
+    expectedDraftId: draftId,
     expectedAgency: formData.get("agency"),
     expectedRevision: formData.get("revision"),
     declaration: formData.get("declaration"),
+    proofbenchApprovedAccountId,
   });
 
   const draftPath = "/workspace/applicant/draft";
@@ -484,6 +496,9 @@ export async function submitApplicantAccountDraft(formData: FormData) {
     }
     if (outcome.reason === "incomplete") {
       redirect(`${reviewPath}?notice=incomplete`);
+    }
+    if (outcome.reason === "verification-required") {
+      redirect(`${reviewPath}?notice=verification-required`);
     }
     if (outcome.reason === "invalid-input") {
       redirect(`${reviewPath}?notice=invalid`);

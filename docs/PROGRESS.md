@@ -1,5 +1,11 @@
 # HousingBridge progress
 
+## Sandbox submission verification checklist
+
+The protected draft review requires sample email verification and an explicit account-bound Proofbench approval. Oakridge County also requires sample phone verification. Harbor County and Cedar City treat it as optional. The submission action reads the latest Proofbench status and the store enforces the checks before writing a new receipt. Draft saves and existing receipts remain available. The local Proofbench dashboard now distinguishes approval, review without approval, and retake requests.
+
+Codex independently passed lint, type-checking, the production build, all 43 unit tests, and six focused HousingBridge Chromium scenarios covering stale approval, optional phone, required phone, continued draft editing, and repeat submissions. Three focused Proofbench workspace scenarios passed, including explicit approval and tenant isolation. The broader Proofbench run found failures in two separate camera and unreadable-ID tests. The integration is local and synthetic.
+
 ## Staging account links restored
 
 The Vercel Production settings for the staging project had `HB_PILOT_ENABLED=0`. Set it to `1`, saved the existing staging availability flag at project level, and redeployed the current source. Vercel marked the deployment ready and assigned the canonical [staging domain](https://housingbridge-staging.vercel.app/).

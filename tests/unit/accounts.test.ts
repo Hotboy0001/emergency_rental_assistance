@@ -1497,11 +1497,24 @@ describe("sandbox account onboarding, verification, and sessions", () => {
 
       // Valid submission at revision 4 -> revision 5 (100%) with single confirmation reference
       currentTime += 30;
+      const eligibleDraft = { expectedDraftId: draftId, expectedAgency: "cedar", expectedRevision: 4, declaration: "on" };
+      expect(store.submitApplicantAccountDraft(avery.token, avery.session.sessionId, {
+        ...eligibleDraft,
+        proofbenchApprovedAccountId: avery.account.id,
+      })).toEqual({ ok: false, reason: "verification-required" });
+      expect(store.confirmEmail(avery.token, avery.session.sessionId).ok).toBe(true);
+      expect(store.submitApplicantAccountDraft(avery.token, avery.session.sessionId, eligibleDraft))
+        .toEqual({ ok: false, reason: "verification-required" });
+      expect(store.submitApplicantAccountDraft(avery.token, avery.session.sessionId, {
+        ...eligibleDraft,
+        proofbenchApprovedAccountId: jordan.account.id,
+      })).toEqual({ ok: false, reason: "verification-required" });
+      expect(store.getApplicantAccountDraft(avery.token)).toMatchObject({
+        ok: true, draft: { revision: 4, status: "draft", declaration: false },
+      });
       const submitted = store.submitApplicantAccountDraft(avery.token, avery.session.sessionId, {
-        expectedDraftId: draftId,
-        expectedAgency: "cedar",
-        expectedRevision: 4,
-        declaration: "on",
+        ...eligibleDraft,
+        proofbenchApprovedAccountId: avery.account.id,
       });
       expect(submitted).toMatchObject({
         ok: true,
@@ -1889,7 +1902,9 @@ describe("sandbox account onboarding, verification, and sessions", () => {
         draft: { revision: 5, attachedDocuments: ["cedar-sample-notice"] },
       });
 
+      store.confirmEmail(avery.token, avery.session.sessionId);
       const submitted = store.submitApplicantAccountDraft(avery.token, avery.session.sessionId, {
+        proofbenchApprovedAccountId: avery.account.id,
         expectedDraftId: cedarDraftId,
         expectedAgency: "cedar",
         expectedRevision: 5,
@@ -1965,8 +1980,10 @@ describe("sandbox account onboarding, verification, and sessions", () => {
           landlordPreset: "harbor-oak",
         })
       ).toMatchObject({ ok: true, draft: { revision: 4, attachedDocuments: [] } });
+      store.confirmEmail(jordan.token, jordan.session.sessionId);
       expect(
         store.submitApplicantAccountDraft(jordan.token, jordan.session.sessionId, {
+          proofbenchApprovedAccountId: jordan.account.id,
           expectedDraftId: jordanStart.draft.id,
           expectedAgency: "harbor",
           expectedRevision: 4,
@@ -2171,7 +2188,9 @@ describe("sandbox account onboarding, verification, and sessions", () => {
       });
       expect(saved).toMatchObject({ ok: true, draft: { revision: 4 } });
 
+      store.confirmEmail(avery.token, avery.session.sessionId);
       const submitted = store.submitApplicantAccountDraft(avery.token, avery.session.sessionId, {
+        proofbenchApprovedAccountId: avery.account.id,
         expectedDraftId: started.draft.id,
         expectedAgency: "cedar",
         expectedRevision: 4,
@@ -2556,7 +2575,9 @@ describe("sandbox account onboarding, verification, and sessions", () => {
 
       // Submit draft cleanly (revision 5)
       currentTime += 20;
+      store.confirmEmail(avery.token, avery.session.sessionId);
       const submitted = store.submitApplicantAccountDraft(avery.token, avery.session.sessionId, {
+        proofbenchApprovedAccountId: avery.account.id,
         expectedDraftId: draftId,
         expectedAgency: "cedar",
         expectedRevision: 4,
@@ -3020,7 +3041,9 @@ describe("sandbox account onboarding, verification, and sessions", () => {
         applicantPreset: "avery-morgan",
         landlordPreset: "cedar-commons",
       });
+      store.confirmEmail(avery.token, avery.session.sessionId);
       const submitted = store.submitApplicantAccountDraft(avery.token, avery.session.sessionId, {
+        proofbenchApprovedAccountId: avery.account.id,
         expectedDraftId: draftId,
         expectedAgency: "cedar",
         expectedRevision: 3,
