@@ -30,6 +30,11 @@ function connect(url: string) {
   });
 }
 
+export function stagingDatabase() {
+  const url = process.env.HB_STAGING_DATABASE_URL;
+  return url ? connect(url) : null;
+}
+
 async function runStagingOperation<Store extends { close: () => void }>(
   name: DatabaseName,
   open: (filename: string) => Store,

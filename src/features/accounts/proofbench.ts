@@ -1,4 +1,5 @@
 import { headers } from "next/headers";
+import { isHostedProofbench, readHostedCheck } from "@/features/proofbench/sandbox";
 
 const statuses = ["created", "in_progress", "processing", "needs_review", "reviewed", "approved", "retry_required", "expired"] as const;
 type ProofbenchStatus = typeof statuses[number];
@@ -48,9 +49,10 @@ export async function getProofbenchCheck(settings: Settings, accountId: string) 
 }
 
 export async function readProofbenchStatus(accountId: string) {
-  const settings = await localProofbenchSettings();
-  if (!settings) return "unavailable";
   try {
+    if (await isHostedProofbench()) return (await readHostedCheck(accountId))?.status ?? "not_started";
+    const settings = await localProofbenchSettings();
+    if (!settings) return "unavailable";
     return (await getProofbenchCheck(settings, accountId))?.status ?? "not_started";
   } catch {
     return "unavailable";

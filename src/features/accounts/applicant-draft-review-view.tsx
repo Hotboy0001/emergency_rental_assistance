@@ -155,7 +155,7 @@ export async function ApplicantDraftReviewView({ notice }: { notice?: string }) 
                 {!phoneRequired ? "Optional for this programme" : account.phoneVerified ? "Verified" : <Link href="/verify-phone">Verify sample phone</Link>}
               </li>
             </ul>
-            {identityStatus === "unavailable" && <p>Try again when the local sandbox verifier is available.</p>}
+            {identityStatus === "unavailable" && <p>Try again when the sandbox verifier is available.</p>}
           </section>
 
           <section className="card stack" aria-labelledby="declaration-submit-heading">

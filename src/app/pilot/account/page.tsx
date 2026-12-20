@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { signOutPilot } from "@/features/pilot/actions";
 import { PilotCodeForm } from "@/features/pilot/code-form";
 import { getPilotAuth } from "@/features/pilot/server";
+import { isHostedProofbench, isHostedReviewer } from "@/features/proofbench/sandbox";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +18,8 @@ export default async function PilotAccountPage({
   if (error || !user) redirect("/pilot");
   const { notice } = await searchParams;
   const phoneVerified = user.factors?.some((factor) => factor.factor_type === "phone" && factor.status === "verified");
+  const canReview = user.email_confirmed_at && await isHostedProofbench() &&
+    await isHostedReviewer(user.id).catch(() => false);
 
   return (
     <div className="container narrow page stack">
@@ -43,6 +46,7 @@ export default async function PilotAccountPage({
         )}
       </section>
       <div className="actions">
+        {canReview && <Link className="button" href="/pilot/proofbench">Open Proofbench review queue</Link>}
         <Link className="button secondary" href="/find-assistance">Browse rental resources</Link>
         <form action={signOutPilot}>
           <input type="hidden" name="userId" value={user.id} />

@@ -1,5 +1,11 @@
 # HousingBridge progress
 
+## Proofbench hosted staging sandbox
+
+Added a fixture-only Proofbench flow to canonical Vercel staging. Applicants send a built-in sample identity check from their protected sandbox account. A separately authenticated and allowlisted pilot reviewer can approve or request a retake. The existing staging database stores only opaque identifiers and review state. The standalone camera/OCR demo remains local.
+
+Codex verified lint, the production build, all 43 unit tests, and staging database grants and review transitions. Normal public database roles cannot read the review tables.
+
 ## Sandbox submission verification checklist
 
 The protected draft review requires sample email verification and an explicit account-bound Proofbench approval. Oakridge County also requires sample phone verification. Harbor County and Cedar City treat it as optional. The submission action reads the latest Proofbench status and the store enforces the checks before writing a new receipt. Draft saves and existing receipts remain available. The local Proofbench dashboard now distinguishes approval, review without approval, and retake requests.

@@ -1,0 +1,64 @@
+import Link from "next/link";
+import { forbidden, notFound, redirect } from "next/navigation";
+import { isUuid } from "@/features/drafts/config";
+import { getPilotAuth } from "@/features/pilot/server";
+import { decideHostedCheck, isHostedProofbench, isHostedReviewer, pendingHostedChecks } from "@/features/proofbench/sandbox";
+
+export const dynamic = "force-dynamic";
+
+const queuePath = "/pilot/proofbench";
+
+async function requireReviewer() {
+  if (!await isHostedProofbench()) notFound();
+  const pilot = await getPilotAuth(false);
+  if (!pilot) notFound();
+  const { data: { user }, error } = await pilot.supabase.auth.getUser();
+  if (error || !user) redirect("/pilot");
+  if (!user.email_confirmed_at || !await isHostedReviewer(user.id)) forbidden();
+  return user.id;
+}
+
+async function reviewSample(form: FormData) {
+  "use server";
+  const reviewerId = await requireReviewer();
+  const checkId = form.get("checkId");
+  const decision = form.get("decision");
+  if (!isUuid(checkId) || (decision !== "approved" && decision !== "retry_required")) {
+    redirect(`${queuePath}?notice=invalid`);
+  }
+  const updated = await decideHostedCheck(checkId, reviewerId, decision);
+  redirect(`${queuePath}?notice=${updated ? decision : "conflict"}`);
+}
+
+const messages: Record<string, string> = {
+  approved: "Sample identity approved.",
+  retry_required: "Retake requested.",
+  conflict: "That check has already changed. Review the current queue.",
+  invalid: "Choose an available check and a review decision.",
+};
+
+export default async function ProofbenchReviewPage({ searchParams }: { searchParams: Promise<{ notice?: string }> }) {
+  await requireReviewer();
+  const [checks, { notice }] = await Promise.all([pendingHostedChecks(), searchParams]);
+  return (
+    <div className="container narrow page stack">
+      <h1>Proofbench review queue</h1>
+      <p>Review built-in fictional identity records from the HousingBridge sandbox.</p>
+      {notice && Object.hasOwn(messages, notice) && <p role="status">{messages[notice]}</p>}
+      {checks.length === 0 && <p>No sample checks are waiting for review.</p>}
+      {checks.map((check) => (
+        <section className="card stack" key={check.id}>
+          <h2>Sample identity check</h2>
+          <p>Applicant reference <code>{check.account_id}</code></p>
+          <p>Evidence: built-in sample identity record and matching sample ownership record.</p>
+          <form action={reviewSample} className="actions">
+            <input type="hidden" name="checkId" value={check.id} />
+            <button className="button" name="decision" value="approved">Approve sample identity</button>
+            <button className="button secondary" name="decision" value="retry_required">Request a retake</button>
+          </form>
+        </section>
+      ))}
+      <Link href="/pilot/account">Return to your pilot account</Link>
+    </div>
+  );
+}

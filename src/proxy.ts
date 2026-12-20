@@ -9,7 +9,7 @@ export async function proxy(request: NextRequest) {
       headers: { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" },
     });
   }
-  if (request.nextUrl.pathname !== "/pilot/account") return NextResponse.next();
+  if (request.nextUrl.pathname !== "/pilot/account" && request.nextUrl.pathname !== "/pilot/proofbench") return NextResponse.next();
 
   const settings = getPilotSettings();
   if (!settings || request.method !== "GET") return NextResponse.next();
