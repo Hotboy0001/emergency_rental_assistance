@@ -18,7 +18,7 @@ const mainNavigation = [
   ["/contact", "Get support"],
 ];
 
-export function PublicHeader({ pilotEnabled }: { pilotEnabled: boolean }) {
+export function PublicHeader({ pilotEnabled, pilotAuthenticated }: { pilotEnabled: boolean; pilotAuthenticated: boolean }) {
   return (
     <header className="top">
       <div className="container header-inner">
@@ -26,7 +26,7 @@ export function PublicHeader({ pilotEnabled }: { pilotEnabled: boolean }) {
         <nav className="header-links" aria-label="Main navigation">
           {mainNavigation.map(([href, label]) => <Link key={href} href={href}>{label}</Link>)}
         </nav>
-        {pilotEnabled && (
+        {pilotEnabled && !pilotAuthenticated && (
           <div className="header-account">
             <Link href="/pilot">Sign in</Link>
             <Link className="button compact" href="/pilot/sign-up">Sign up</Link>

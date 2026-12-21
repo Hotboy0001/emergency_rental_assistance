@@ -45,7 +45,16 @@ export default async function ProofbenchReviewPage({ searchParams }: { searchPar
       <h1>Proofbench review queue</h1>
       <p>Review built-in fictional identity records from the HousingBridge sandbox.</p>
       {notice && Object.hasOwn(messages, notice) && <p role="status">{messages[notice]}</p>}
-      {checks.length === 0 && <p>No sample checks are waiting for review.</p>}
+      {checks.length === 0 && (
+        <section className="card stack" aria-labelledby="proofbench-empty-heading">
+          <h2 id="proofbench-empty-heading">Nothing is waiting yet</h2>
+          <p>This is the reviewer queue. To create a check, open the synthetic applicant sign-in, complete the sample profile, then choose <strong>Open simulated identity verification</strong> and send the built-in record for review.</p>
+          <div className="actions">
+            <Link className="button" href="/sign-in">Start a synthetic applicant check</Link>
+            <Link className="button secondary" href="/pilot/account">Return to your pilot account</Link>
+          </div>
+        </section>
+      )}
       {checks.map((check) => (
         <section className="card stack" key={check.id}>
           <h2>Sample identity check</h2>

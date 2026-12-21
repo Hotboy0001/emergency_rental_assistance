@@ -102,7 +102,10 @@ export default async function PilotAccountPage({
               <PilotCodeForm key={user.id} userId={user.id} />
             </div>
           )}
-          {canReview && <Link className="button" href="/pilot/proofbench">Open Proofbench review queue</Link>}
+          {canReview && <>
+            <Link className="button" href="/pilot/proofbench">Open Proofbench review queue</Link>
+            <p className="field-hint">The queue fills after a synthetic applicant sends a built-in identity record.</p>
+          </>}
           <Link className="button secondary" href="/find-assistance">Browse rental resources</Link>
           <form action={signOutPilot}>
             <input type="hidden" name="userId" value={user.id} />

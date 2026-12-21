@@ -19,3 +19,10 @@ export async function getPilotAuth(writeCookies: boolean) {
   });
   return { supabase, settings };
 }
+
+export async function isPilotAuthenticated() {
+  const pilot = await getPilotAuth(false);
+  if (!pilot) return false;
+  const { data: { user } } = await pilot.supabase.auth.getUser();
+  return Boolean(user);
+}
