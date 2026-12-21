@@ -931,6 +931,61 @@ describe("sandbox account onboarding, verification, and sessions", () => {
     }
   });
 
+  it("persists synthetic application identity fields and counts them in server progress", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-profile-fields-"));
+    const dbPath = join(dir, "profile-fields.sqlite");
+    const store = openAccountStore(dbPath);
+    try {
+      const applicant = store.enroll("avery-morgan", "google");
+      const saved = store.saveApplicantProfile(applicant.token, applicant.session.sessionId, {
+        expectedRevision: 0,
+        firstName: "Avery",
+        lastName: "Morgan",
+        dateOfBirth: "1988-04-12",
+        phoneNumber: "202-555-0100",
+        residentialState: "NE",
+        residentialAddress: "123 Sample Street, Lincoln",
+        personalPreset: "",
+        locationPreset: "",
+        setupPreset: "",
+      });
+      expect(saved).toMatchObject({
+        ok: true,
+        profile: {
+          revision: 1,
+          firstName: "Avery",
+          lastName: "Morgan",
+          dateOfBirth: "1988-04-12",
+          phoneNumber: "202-555-0100",
+          residentialState: "NE",
+          residentialAddress: "123 Sample Street, Lincoln",
+        },
+        progress: { percent: 35 },
+      });
+      expect(
+        store.saveApplicantProfile(applicant.token, applicant.session.sessionId, {
+          expectedRevision: 1,
+          firstName: "Avery",
+          lastName: "Morgan",
+          dateOfBirth: "not-a-date",
+          phoneNumber: "202-555-0100",
+          residentialState: "NE",
+          residentialAddress: "123 Sample Street, Lincoln",
+          personalPreset: "",
+          locationPreset: "",
+          setupPreset: "",
+        })
+      ).toEqual({ ok: false, reason: "invalid-input" });
+      expect(store.getApplicantProfile(applicant.token)).toMatchObject({
+        ok: true,
+        profile: { revision: 1, dateOfBirth: "1988-04-12" },
+      });
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("persists simulated identity verification scenarios per account, enforces role & revision checks, and reaches 100%", () => {
     const dir = mkdtempSync(join(tmpdir(), "hb-identity-"));
     const dbPath = join(dir, "identity.sqlite");

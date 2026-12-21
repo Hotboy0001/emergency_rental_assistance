@@ -1364,6 +1364,29 @@ test("protected applicant profile saves synthetic sections, reaches 60%, denies 
   await expect(page.getByLabel("Months of outstanding rent")).toHaveValue("3");
 });
 
+test("protected applicant application details save and update the percentage progress bar", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto("/sign-in");
+  await page.getByRole("button", { name: "Continue past demo check" }).click();
+  await page.getByLabel("Synthetic account preset").selectOption("avery-morgan");
+  await page.getByRole("button", { name: "Google · Demo" }).click();
+  await page.getByRole("button", { name: "Start fresh sample account" }).click();
+  await expect(page).toHaveURL(/\/account/, { timeout: 15_000 });
+  await page.goto("/workspace/applicant/profile");
+  await page.getByLabel("Synthetic first name").fill("Avery");
+  await page.getByLabel("Synthetic last name").fill("Morgan");
+  await page.getByLabel("Synthetic date of birth").fill("1988-04-12");
+  await page.getByLabel("Synthetic phone number").fill("202-555-0100");
+  await page.getByLabel("State of residence").selectOption("NE");
+  await page.getByLabel("Synthetic residential address").fill("123 Sample Street, Lincoln");
+  await page.getByRole("button", { name: "Save synthetic profile" }).click();
+  await expect(page).toHaveURL(/\/workspace\/applicant\/profile\?notice=saved/, { timeout: 15_000 });
+  await expect(page.getByTestId("applicant-profile-percent")).toHaveText("35%");
+  await expect(page.getByTestId("applicant-profile-progress")).toHaveAttribute("aria-valuetext", "35% complete");
+  await expect(page.getByTestId("step-status-personalInformation")).toHaveText("Complete");
+  await expect(page.getByTestId("step-status-residentialAddress")).toHaveText("Complete");
+});
+
 test("protected simulated identity verification persists scenarios across reload, scores 20% only when verified up to 100%, denies landlords, isolates applicants, and keeps public demo and drafts separate", async ({
   browser,
   page,

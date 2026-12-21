@@ -11,6 +11,7 @@ import {
 } from "./config";
 import { requireSandboxRole } from "./session";
 import { accountStore } from "./store";
+import { housingResources } from "@/lib/housing-resources";
 
 const noticeMessages: Record<string, string> = {
   saved: "Synthetic applicant profile and server completion progress saved.",
@@ -24,6 +25,9 @@ const noticeMessages: Record<string, string> = {
 const personalEntries = Object.entries(applicantPersonalPresets);
 const locationEntries = Object.entries(applicantLocationPresets);
 const setupEntries = Object.entries(applicantSetupPresets);
+const stateEntries = Array.from(
+  new Map(housingResources.map((resource) => [resource.code, resource.state])).entries()
+).sort((a, b) => a[1].localeCompare(b[1], "en-US"));
 
 export async function ApplicantProfileView({ notice }: { notice?: string }) {
   await requireSandboxRole("applicant");
@@ -82,8 +86,9 @@ export async function ApplicantProfileView({ notice }: { notice?: string }) {
           <div>
             <h2 id="profile-progress-heading">Server-calculated profile progress</h2>
             <p className="field-hint">
-              Account creation (10%), email/phone verification (20%), editable profile sections (30%), and
-              verified simulated identity steps (40%) total up to {progress.maxReachablePercent}%.
+              Account creation (10%), email/phone verification (20%), name and contact details (15%),
+              residential address (10%), profile setup (5%), and Proofbench-verified identity steps (40%)
+              total up to {progress.maxReachablePercent}%.
             </p>
           </div>
           <strong aria-live="polite" data-testid="applicant-profile-percent">
@@ -95,6 +100,8 @@ export async function ApplicantProfileView({ notice }: { notice?: string }) {
           value={progress.percent}
           max={100}
           aria-label="Protected applicant profile completion"
+          aria-valuetext={`${progress.percent}% complete`}
+          data-testid="applicant-profile-progress"
         />
 
         <dl className="meta-list">
@@ -143,10 +150,10 @@ export async function ApplicantProfileView({ notice }: { notice?: string }) {
       </section>
 
       <section className="card stack" aria-labelledby="editable-profile-heading">
-        <h2 id="editable-profile-heading">Editable synthetic sections (up to 30%)</h2>
+        <h2 id="editable-profile-heading">Applicant details and profile sections</h2>
         <p className="field-hint">
-          Select sample presets for each section or leave any section incomplete to revise your saved
-          server state.
+          Complete the sample details below to build your application profile. This prototype stores
+          synthetic values only; never enter a real applicant&apos;s personal information.
         </p>
 
         <form
@@ -156,6 +163,45 @@ export async function ApplicantProfileView({ notice }: { notice?: string }) {
         >
           <input type="hidden" name="sessionId" value={session.sessionId} />
           <input type="hidden" name="revision" value={String(profile.revision)} />
+
+          <fieldset className="stack">
+            <legend>Personal information (15%)</legend>
+            <p className="field-hint">Name, date of birth, and phone number are required for this section to count as complete.</p>
+            <div className="form-grid">
+              <div className="draft-field">
+                <label htmlFor="firstName">Synthetic first name</label>
+                <input id="firstName" name="firstName" type="text" maxLength={80} defaultValue={profile.firstName ?? ""} autoComplete="off" />
+              </div>
+              <div className="draft-field">
+                <label htmlFor="lastName">Synthetic last name</label>
+                <input id="lastName" name="lastName" type="text" maxLength={80} defaultValue={profile.lastName ?? ""} autoComplete="off" />
+              </div>
+              <div className="draft-field">
+                <label htmlFor="dateOfBirth">Synthetic date of birth</label>
+                <input id="dateOfBirth" name="dateOfBirth" type="date" defaultValue={profile.dateOfBirth ?? ""} />
+              </div>
+              <div className="draft-field">
+                <label htmlFor="phoneNumber">Synthetic phone number</label>
+                <input id="phoneNumber" name="phoneNumber" type="tel" maxLength={32} defaultValue={profile.phoneNumber ?? ""} autoComplete="off" />
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset className="stack">
+            <legend>Residential address (10%)</legend>
+            <p className="field-hint">Use a built-in fictional location or enter a synthetic state and address.</p>
+            <div className="draft-field">
+              <label htmlFor="residentialState">State of residence</label>
+              <select id="residentialState" name="residentialState" defaultValue={profile.residentialState ?? ""}>
+                <option value="">Not completed</option>
+                {stateEntries.map(([code, state]) => <option key={code} value={code}>{state} ({code})</option>)}
+              </select>
+            </div>
+            <div className="draft-field">
+              <label htmlFor="residentialAddress">Synthetic residential address</label>
+              <input id="residentialAddress" name="residentialAddress" type="text" maxLength={240} defaultValue={profile.residentialAddress ?? ""} autoComplete="off" placeholder="123 Sample Street, Demo City" />
+            </div>
+          </fieldset>
 
           <div className="draft-field">
             <label htmlFor="personalPreset">Synthetic personal information preset (15%)</label>

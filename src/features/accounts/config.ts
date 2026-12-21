@@ -151,6 +151,12 @@ export function isApplicantSetupPreset(value: unknown): value is ApplicantSetupP
 
 export type ApplicantProfileState = {
   revision: number;
+  firstName: string | null;
+  lastName: string | null;
+  dateOfBirth: string | null;
+  phoneNumber: string | null;
+  residentialState: string | null;
+  residentialAddress: string | null;
   personalPreset: ApplicantPersonalPresetId | null;
   locationPreset: ApplicantLocationPresetId | null;
   setupPreset: ApplicantSetupPresetId | null;
@@ -231,11 +237,21 @@ const defaultIdentityStatuses: Pick<ApplicantIdentityState, "documentStatus" | "
 
 export function calculateApplicantProfileProgress(
   account: Pick<SandboxAccount, "emailVerified" | "phoneVerified">,
-  profile: Pick<ApplicantProfileState, "personalPreset" | "locationPreset" | "setupPreset">,
+  profile: Pick<ApplicantProfileState, "personalPreset" | "locationPreset" | "setupPreset"> &
+    Partial<Pick<ApplicantProfileState, "firstName" | "lastName" | "dateOfBirth" | "phoneNumber" | "residentialState" | "residentialAddress">>,
   identity: Pick<ApplicantIdentityState, "documentStatus" | "ownershipStatus"> = defaultIdentityStatuses
 ): ApplicantProfileProgress {
   const documentComplete = identity.documentStatus === "verified";
   const ownershipComplete = identity.ownershipStatus === "verified";
+  const personalFieldsComplete = [
+    profile.firstName,
+    profile.lastName,
+    profile.dateOfBirth,
+    profile.phoneNumber,
+  ].every((value) => typeof value === "string" && value.trim() !== "");
+  const addressFieldsComplete = [profile.residentialState, profile.residentialAddress].every(
+    (value) => typeof value === "string" && value.trim() !== ""
+  );
 
   const steps: ApplicantProfileStep[] = [
     {
@@ -266,16 +282,16 @@ export function calculateApplicantProfileProgress(
       key: "personalInformation",
       label: "Personal information",
       weight: applicantProfileWeights.personalInformation,
-      status: profile.personalPreset ? "Complete" : "Incomplete",
-      complete: Boolean(profile.personalPreset),
+      status: profile.personalPreset || personalFieldsComplete ? "Complete" : "Incomplete",
+      complete: Boolean(profile.personalPreset) || personalFieldsComplete,
       identity: false,
     },
     {
       key: "residentialAddress",
       label: "Residential address",
       weight: applicantProfileWeights.residentialAddress,
-      status: profile.locationPreset ? "Complete" : "Incomplete",
-      complete: Boolean(profile.locationPreset),
+      status: profile.locationPreset || addressFieldsComplete ? "Complete" : "Incomplete",
+      complete: Boolean(profile.locationPreset) || addressFieldsComplete,
       identity: false,
     },
     {

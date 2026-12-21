@@ -55,6 +55,7 @@ export async function ApplicantDraftReviewView({ notice }: { notice?: string }) 
   }
 
   const { account, session, draft, completionPercent } = result;
+  const profileResult = await accountStore().getApplicantProfile(token);
   const landlordRequestRes =
     draft?.status === "submitted"
       ? await accountStore().getApplicantLandlordRequest(token, draft.id)
@@ -65,6 +66,11 @@ export async function ApplicantDraftReviewView({ notice }: { notice?: string }) 
   const identityStatus = draft?.status === "draft" ? await readProofbenchStatus(account.id) : "not_started";
   const phoneRequired = Boolean(draft && agencies[draft.agency].requiresVerifiedPhone);
   const verified = account.emailVerified && identityStatus === "approved" && (!phoneRequired || account.phoneVerified);
+  const profileDetailsComplete =
+    profileResult.ok &&
+    profileResult.progress.steps
+      .filter((step) => step.key === "personalInformation" || step.key === "residentialAddress")
+      .every((step) => step.complete);
 
   return (
     <div className="container narrow page stack">
@@ -143,6 +149,17 @@ export async function ApplicantDraftReviewView({ notice }: { notice?: string }) 
             <h2 id="submission-verification-heading">Verification checklist</h2>
             <p>Complete the required sample checks to submit. You can edit and save this draft while you wait.</p>
             <ul className="rows">
+              <li>
+                <strong>Applicant details:</strong>{" "}
+                {profileDetailsComplete ? (
+                  <span data-testid="review-profile-details-status">Complete</span>
+                ) : (
+                  <>
+                    <span data-testid="review-profile-details-status">Not complete</span> ·{" "}
+                    <Link href="/workspace/applicant/profile">Complete name, DOB, phone, and address</Link>
+                  </>
+                )}
+              </li>
               <li>
                 <strong>Sample email:</strong> {account.emailVerified ? "Verified" : <Link href="/verify-email">Verify sample email</Link>}
               </li>

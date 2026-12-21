@@ -295,6 +295,12 @@ export async function saveApplicantProfile(formData: FormData) {
 
   const outcome = await accountStore().saveApplicantProfile(token, expectedSessionId, {
     expectedRevision: formData.get("revision"),
+    firstName: formData.get("firstName"),
+    lastName: formData.get("lastName"),
+    dateOfBirth: formData.get("dateOfBirth"),
+    phoneNumber: formData.get("phoneNumber"),
+    residentialState: formData.get("residentialState"),
+    residentialAddress: formData.get("residentialAddress"),
     personalPreset: formData.get("personalPreset"),
     locationPreset: formData.get("locationPreset"),
     setupPreset: formData.get("setupPreset"),

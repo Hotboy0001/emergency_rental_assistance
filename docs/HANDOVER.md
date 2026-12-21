@@ -1,5 +1,9 @@
 # HousingBridge handover
 
+## Applicant details milestone
+
+The protected applicant profile now captures synthetic first/last name, date of birth, phone number, residential state, and residential address. The server validates and revision-guards these fields, and the profile progress bar counts complete personal details and address sections. Draft review surfaces the profile status and links back to `/workspace/applicant/profile`; Proofbench and the existing email/phone checks remain the submission gates. Keep this workflow synthetic until an authorized identity provider and retention policy are approved.
+
 ## Starting point
 
 The homepage and `/find-assistance` share a renter-first design. Review the compact header, state search, framed hero photo, and 50-state directory on a phone using the protected Vercel preview linked in [Progress](PROGRESS.md). See [Design system](DESIGN_SYSTEM.md) for the public-route styling and motion boundaries.

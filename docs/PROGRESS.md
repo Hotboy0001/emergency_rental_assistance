@@ -1,5 +1,11 @@
 # HousingBridge progress
 
+## Applicant application details and progress
+
+Extended the protected synthetic applicant profile with server-validated first name, last name, date of birth, phone number, residential state, and residential address fields. Values are stored account-scoped in SQLite with the existing optimistic revision guard and legacy-column migration. Personal details and address now contribute to the existing 100% server-calculated progress bar, and draft review shows a direct link back to incomplete applicant details. Proofbench remains the synthetic identity gate; no real identity data, uploads, or provider callbacks are used.
+
+Codex independently passed lint, type-checking, production build, 44 unit tests, the protected applicant profile Chromium journey, and the Oakridge verification/submission Chromium journey. Live Vercel verification remains pending.
+
 ## Proofbench hosted staging sandbox
 
 Added a fixture-only Proofbench flow to canonical Vercel staging. Applicants send a built-in sample identity check from their protected sandbox account. A separately authenticated and allowlisted pilot reviewer can approve or request a retake. The existing staging database stores only opaque identifiers and review state. The standalone camera/OCR demo remains local.

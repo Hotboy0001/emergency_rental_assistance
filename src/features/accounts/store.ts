@@ -383,6 +383,33 @@ function parseOptionalPreset<T extends string>(
   return undefined;
 }
 
+function parseOptionalProfileText(raw: unknown, maxLength: number): string | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null || raw === "") return null;
+  if (typeof raw !== "string") return undefined;
+  const value = raw.trim();
+  if (value === "" || value.length > maxLength) return value === "" ? null : undefined;
+  return value;
+}
+
+function parseOptionalProfileDate(raw: unknown): string | null | undefined {
+  const value = parseOptionalProfileText(raw, 10);
+  if (value === undefined || value === null) return value;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value
+    ? undefined
+    : value;
+}
+
+function parseOptionalProfilePhone(raw: unknown): string | null | undefined {
+  const value = parseOptionalProfileText(raw, 32);
+  if (value === undefined || value === null) return value;
+  return /^[+()\-\s\d]{7,32}$/.test(value) && (value.match(/\d/g)?.length ?? 0) >= 7
+    ? value
+    : undefined;
+}
+
 function generateReturnKey(): string {
   const hex = randomBytes(16).toString("hex").toUpperCase();
   return `HBRK-${hex.slice(0, 8)}-${hex.slice(8, 16)}-${hex.slice(16, 24)}-${hex.slice(24, 32)}`;
@@ -441,6 +468,12 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     );
     CREATE TABLE IF NOT EXISTS applicant_profiles (
       account_id TEXT PRIMARY KEY,
+      first_name TEXT,
+      last_name TEXT,
+      date_of_birth TEXT,
+      phone_number TEXT,
+      residential_state TEXT,
+      residential_address TEXT,
       personal_preset TEXT,
       location_preset TEXT,
       setup_preset TEXT,
@@ -599,6 +632,18 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     .all() as Array<{ name: string }>;
   if (!profileColumns.some((column) => column.name === "revision")) {
     db.exec("ALTER TABLE applicant_profiles ADD COLUMN revision INTEGER NOT NULL DEFAULT 1");
+  }
+  for (const column of [
+    "first_name",
+    "last_name",
+    "date_of_birth",
+    "phone_number",
+    "residential_state",
+    "residential_address",
+  ]) {
+    if (!profileColumns.some((entry) => entry.name === column)) {
+      db.exec(`ALTER TABLE applicant_profiles ADD COLUMN ${column} TEXT`);
+    }
   }
 
   const accountDraftColumns = db
@@ -1257,13 +1302,20 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     const row = db
       .prepare(
         `
-        SELECT personal_preset, location_preset, setup_preset, revision, updated_at
+        SELECT first_name, last_name, date_of_birth, phone_number, residential_state,
+          residential_address, personal_preset, location_preset, setup_preset, revision, updated_at
         FROM applicant_profiles
         WHERE account_id = ?
       `
       )
       .get(accountId) as
       | {
+          first_name: string | null;
+          last_name: string | null;
+          date_of_birth: string | null;
+          phone_number: string | null;
+          residential_state: string | null;
+          residential_address: string | null;
           personal_preset: string | null;
           location_preset: string | null;
           setup_preset: string | null;
@@ -1274,6 +1326,12 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
 
     return {
       revision: typeof row?.revision === "number" ? row.revision : 0,
+      firstName: row?.first_name ?? null,
+      lastName: row?.last_name ?? null,
+      dateOfBirth: row?.date_of_birth ?? null,
+      phoneNumber: row?.phone_number ?? null,
+      residentialState: row?.residential_state ?? null,
+      residentialAddress: row?.residential_address ?? null,
       personalPreset: isApplicantPersonalPreset(row?.personal_preset) ? row.personal_preset : null,
       locationPreset: isApplicantLocationPreset(row?.location_preset) ? row.location_preset : null,
       setupPreset: isApplicantSetupPreset(row?.setup_preset) ? row.setup_preset : null,
@@ -1333,6 +1391,12 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     expectedSessionId: unknown,
     input: {
       expectedRevision: unknown;
+      firstName?: unknown;
+      lastName?: unknown;
+      dateOfBirth?: unknown;
+      phoneNumber?: unknown;
+      residentialState?: unknown;
+      residentialAddress?: unknown;
       personalPreset: unknown;
       locationPreset: unknown;
       setupPreset: unknown;
@@ -1351,10 +1415,22 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
       input.setupPreset,
       isApplicantSetupPreset
     );
+    const firstName = parseOptionalProfileText(input.firstName, 80);
+    const lastName = parseOptionalProfileText(input.lastName, 80);
+    const dateOfBirth = parseOptionalProfileDate(input.dateOfBirth);
+    const phoneNumber = parseOptionalProfilePhone(input.phoneNumber);
+    const residentialState = parseOptionalProfileText(input.residentialState, 2);
+    const residentialAddress = parseOptionalProfileText(input.residentialAddress, 240);
 
     let resolved: ResolvedAccountSession | undefined;
     let savedProfile: ApplicantProfileState = {
       revision: 0,
+      firstName: null,
+      lastName: null,
+      dateOfBirth: null,
+      phoneNumber: null,
+      residentialState: null,
+      residentialAddress: null,
       personalPreset: null,
       locationPreset: null,
       setupPreset: null,
@@ -1403,26 +1479,76 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
         return { ok: false, reason: "invalid-input" };
       }
 
+      if (
+        (input.firstName !== undefined && firstName === undefined) ||
+        (input.lastName !== undefined && lastName === undefined) ||
+        (input.dateOfBirth !== undefined && dateOfBirth === undefined) ||
+        (input.phoneNumber !== undefined && phoneNumber === undefined) ||
+        (input.residentialState !== undefined && residentialState === undefined) ||
+        (input.residentialAddress !== undefined && residentialAddress === undefined) ||
+        (residentialState !== undefined &&
+          residentialState !== null &&
+          !/^[A-Za-z]{2}$/.test(residentialState))
+      ) {
+        db.exec("ROLLBACK");
+        return { ok: false, reason: "invalid-input" };
+      }
+
+      const nextFirstName = firstName === undefined ? current.firstName : firstName;
+      const nextLastName = lastName === undefined ? current.lastName : lastName;
+      const nextDateOfBirth = dateOfBirth === undefined ? current.dateOfBirth : dateOfBirth;
+      const nextPhoneNumber = phoneNumber === undefined ? current.phoneNumber : phoneNumber;
+      const nextResidentialState =
+        residentialState === undefined ? current.residentialState : residentialState;
+      const nextResidentialAddress =
+        residentialAddress === undefined ? current.residentialAddress : residentialAddress;
+
       const nextRevision = current.revision + 1;
       const nowIso = new Date(now * 1000).toISOString();
       db.prepare(
         `
         INSERT INTO applicant_profiles (
-          account_id, personal_preset, location_preset, setup_preset, revision, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?)
+          account_id, first_name, last_name, date_of_birth, phone_number, residential_state,
+          residential_address, personal_preset, location_preset, setup_preset, revision, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(account_id) DO UPDATE SET
+          first_name = excluded.first_name,
+          last_name = excluded.last_name,
+          date_of_birth = excluded.date_of_birth,
+          phone_number = excluded.phone_number,
+          residential_state = excluded.residential_state,
+          residential_address = excluded.residential_address,
           personal_preset = excluded.personal_preset,
           location_preset = excluded.location_preset,
           setup_preset = excluded.setup_preset,
           revision = excluded.revision,
           updated_at = excluded.updated_at
       `
-      ).run(resolved.account.id, personalPreset, locationPreset, setupPreset, nextRevision, nowIso);
+      ).run(
+        resolved.account.id,
+        nextFirstName,
+        nextLastName,
+        nextDateOfBirth,
+        nextPhoneNumber,
+        nextResidentialState?.toUpperCase() ?? null,
+        nextResidentialAddress,
+        personalPreset,
+        locationPreset,
+        setupPreset,
+        nextRevision,
+        nowIso
+      );
 
       identity = readApplicantIdentityRow(resolved.account.id);
       db.exec("COMMIT");
       savedProfile = {
         revision: nextRevision,
+      firstName: nextFirstName,
+      lastName: nextLastName,
+      dateOfBirth: nextDateOfBirth,
+      phoneNumber: nextPhoneNumber,
+      residentialState: nextResidentialState?.toUpperCase() ?? null,
+      residentialAddress: nextResidentialAddress,
         personalPreset,
         locationPreset,
         setupPreset,
@@ -1485,6 +1611,12 @@ export function openAccountStore(filename: string, options: AccountStoreOptions 
     };
     let profile: ApplicantProfileState = {
       revision: 0,
+      firstName: null,
+      lastName: null,
+      dateOfBirth: null,
+      phoneNumber: null,
+      residentialState: null,
+      residentialAddress: null,
       personalPreset: null,
       locationPreset: null,
       setupPreset: null,

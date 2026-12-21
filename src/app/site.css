@@ -94,6 +94,10 @@ select,input[type="text"],input[type="number"]{background:white;color:var(--text
 .draft-field{display:grid;gap:.35rem;max-width:28rem;width:100%}
 .draft-field label{font-weight:600;color:var(--navy)}
 .field-hint{color:var(--muted);font-size:.85rem}
+.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+fieldset{border:1px solid var(--line);border-radius:.75rem;padding:1rem}
+fieldset legend{padding-inline:.35rem;font-weight:700}
+@media (max-width:600px){.form-grid{grid-template-columns:1fr}}
 .filter-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:1rem;align-items:end}
 .filter-actions{grid-column:1 / -1}
 .notice-banner,.status-banner,.alert-banner{padding:.85rem 1rem;border-radius:.35rem;border-left:4px solid var(--blue);background:var(--pale);color:var(--navy)}
