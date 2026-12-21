@@ -95,7 +95,7 @@ select,input[type="text"],input[type="number"]{background:white;color:var(--text
 .draft-field label{font-weight:600;color:var(--navy)}
 .field-hint{color:var(--muted);font-size:.85rem}
 .form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
-fieldset{border:1px solid var(--line);border-radius:.75rem;padding:1rem}
+fieldset{border:1px solid var(--border);border-radius:.75rem;padding:1rem}
 fieldset legend{padding-inline:.35rem;font-weight:700}
 @media (max-width:600px){.form-grid{grid-template-columns:1fr}}
 .filter-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:1rem;align-items:end}
@@ -109,6 +109,29 @@ fieldset legend{padding-inline:.35rem;font-weight:700}
 .meta-list dt{font-weight:700;color:var(--navy);font-size:.9rem}
 .meta-list dd{margin:0;color:var(--muted);display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}
 .progress-panel,.review-box{background:#fafbfd;border:1px solid var(--border);border-radius:.4rem;padding:.9rem 1rem}
+.pilot-dashboard{max-width:920px}
+.pilot-dashboard-header{display:flex;align-items:flex-start;justify-content:space-between;gap:1.25rem;padding-bottom:.25rem}
+.pilot-dashboard-header h1{max-width:16ch;font-size:clamp(2.25rem,5vw,4rem);letter-spacing:-.05em;margin-bottom:.7rem}
+.pilot-account-mark{display:grid;place-items:center;flex:0 0 56px;width:56px;height:56px;border-radius:50%;background:var(--navy);color:white;font-weight:800;letter-spacing:.04em}
+.pilot-progress-hero{display:grid;grid-template-columns:1fr auto;gap:1rem;align-items:center;padding:1.35rem 1.5rem;background:var(--navy);color:white;border-radius:.7rem;box-shadow:0 12px 25px rgba(24,51,43,.12)}
+.pilot-progress-hero .eyebrow,.pilot-progress-hero h2,.pilot-progress-hero p{color:white}
+.pilot-progress-hero h2{font-size:clamp(2rem,4vw,3rem);margin:0}
+.pilot-progress-hero p{margin:0;opacity:.84}
+.pilot-progress-hero progress{grid-column:1 / -1;height:.7rem;margin:0;accent-color:#b9e6c4}
+.pilot-progress-ring{display:grid;place-items:center;width:92px;height:92px;border:8px solid #b9e6c4;border-left-color:rgba(255,255,255,.25);border-radius:50%;font-size:1.15rem;font-weight:800}
+.pilot-dashboard-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(17rem,.85fr);gap:1rem}
+.section-heading-row{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem}
+.pilot-checklist{display:grid;gap:.25rem;padding:0;margin:0;list-style:none}
+.pilot-checklist li{display:grid;grid-template-columns:2rem 1fr auto;align-items:center;gap:.7rem;padding:.85rem 0;border-bottom:1px solid var(--border)}
+.pilot-checklist li:last-child{border-bottom:0}
+.pilot-checklist strong,.pilot-checklist small{display:block}
+.pilot-checklist small{color:var(--muted);margin-top:.15rem}
+.pilot-step-number{display:grid;place-items:center;width:2rem;height:2rem;border:1px solid var(--border);border-radius:50%;color:var(--muted);font-weight:800}
+.pilot-checklist .is-complete .pilot-step-number{background:#e7f4ea;border-color:#a9d6b2;color:var(--green)}
+.pilot-phone-panel{padding:1rem;background:var(--pale);border-left:3px solid var(--blue);border-radius:.35rem}
+.pilot-phone-panel h3{margin-top:0}
+.pilot-dashboard .actions{align-items:stretch}
+.pilot-dashboard .actions .button{flex:1 1 auto}
 .checkbox-field{display:flex;align-items:flex-start;gap:.6rem;font-weight:600;color:var(--navy);cursor:pointer}
 .checkbox-field input[type="checkbox"],.checkbox-field input[type="radio"]{width:20px;height:20px;min-width:20px;margin-top:.15rem;accent-color:var(--blue)}
 .check-row{display:flex;align-items:flex-start;gap:.65rem;flex:1 1 260px}
@@ -124,6 +147,7 @@ fieldset legend{padding-inline:.35rem;font-weight:700}
 @media(min-width:901px){main:has(.support) .container,body:has(.support) footer .container{width:auto;margin-left:max(1.2rem,calc((100% - 1180px) / 2));margin-right:max(9.5rem,calc((100% - 1180px) / 2))}main:has(.support) .container.narrow{margin-left:max(1.2rem,calc((100% - 760px) / 2));margin-right:max(9.5rem,calc((100% - 760px) / 2))}}
 @media(max-width:900px){.portal-grid,.program-grid{grid-template-columns:1fr}main:has(.support) .container,body:has(.support) footer .container{width:min(1180px,calc(100% - 4.75rem));margin-left:1rem;margin-right:3.75rem}.support{right:.5rem;bottom:.75rem}.support-trigger{width:44px;height:44px;padding:0;justify-content:center}.support-label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.chat{width:min(350px,calc(100vw - 1rem))}}
 @media(max-width:700px){.footer-inner{align-items:flex-start;flex-direction:column}.portal{grid-template-columns:1fr}.sidebar nav{flex-direction:row;flex-wrap:wrap}.sidebar nav a{padding:.45rem}.portal{gap:1rem}.filter-grid{grid-template-columns:1fr}}
+@media(max-width:700px){.pilot-dashboard-header{display:block}.pilot-account-mark{margin-top:1rem}.pilot-dashboard-grid{grid-template-columns:1fr}.pilot-progress-hero{grid-template-columns:1fr auto;padding:1.15rem}.pilot-checklist li{grid-template-columns:2rem 1fr}.pilot-checklist li>.badge{grid-column:2;justify-self:start}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}}
 
 body:has(.housing-public) {
