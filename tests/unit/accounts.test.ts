@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { describe, expect, it } from "vitest";
 import {
+  accountCookieOptions,
   accountOnboardingPercent,
   calculateApplicantProfileProgress,
   isAccountPreset,
@@ -22,6 +23,44 @@ import { openAccountStore } from "../../src/features/accounts/store";
 import { openDraftStore } from "../../src/features/drafts/store";
 
 describe("sandbox account onboarding, verification, and sessions", () => {
+  it("uses a hardened sandbox session cookie policy", () => {
+    expect(accountCookieOptions(false)).toMatchObject({
+      httpOnly: true,
+      sameSite: "lax",
+      secure: false,
+      path: "/",
+      maxAge: 60 * 60 * 24,
+    });
+    expect(accountCookieOptions(true).secure).toBe(true);
+  });
+
+  it("fails closed when an account role changes or its account row is deleted", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-auth-invariants-"));
+    const dbPath = join(dir, "auth-invariants.sqlite");
+    const store = openAccountStore(dbPath);
+    try {
+      const applicant = store.enroll("avery-morgan", "google");
+      const db = new DatabaseSync(dbPath);
+      try {
+        db.prepare("UPDATE sandbox_accounts SET role = 'landlord' WHERE id = ?").run(applicant.account.id);
+      } finally {
+        db.close();
+      }
+      expect(store.getApplicantProfile(applicant.token)).toEqual({ ok: false, reason: "role" });
+
+      const deleted = new DatabaseSync(dbPath);
+      try {
+        deleted.prepare("DELETE FROM sandbox_accounts WHERE id = ?").run(applicant.account.id);
+      } finally {
+        deleted.close();
+      }
+      expect(store.resolveSession(applicant.token)).toBeUndefined();
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("validates synthetic presets, providers, and onboarding weights", () => {
     expect(isAccountPreset("avery-morgan")).toBe(true);
     expect(isAccountPreset("taylor-chen")).toBe(true);

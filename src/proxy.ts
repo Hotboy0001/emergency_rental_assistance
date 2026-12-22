@@ -1,6 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextRequest, NextResponse } from "next/server";
-import { getPilotSettings, pilotCookieOptions } from "@/features/pilot/config";
+import { getPilotSettings, hasPilotSessionCookie, pilotCookieOptions } from "./features/pilot/config";
 
 export async function proxy(request: NextRequest) {
   if (process.env.VERCEL === "1" && process.env.HB_STAGING_PUBLIC !== "1") {
@@ -9,24 +9,39 @@ export async function proxy(request: NextRequest) {
       headers: { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" },
     });
   }
-  if (request.nextUrl.pathname !== "/pilot/account" && request.nextUrl.pathname !== "/pilot/proofbench") return NextResponse.next();
+  const path = request.nextUrl.pathname;
+  if (path !== "/pilot" && !path.startsWith("/pilot/")) return NextResponse.next();
+
+  const privateResponse = () => {
+    const response = NextResponse.next({ request });
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
+  };
+  let response = privateResponse();
 
   const settings = getPilotSettings();
-  if (!settings || request.method !== "GET") return NextResponse.next();
+  if (!settings || request.method !== "GET" || path === "/pilot/callback" ||
+      !hasPilotSessionCookie(request.cookies.getAll())) return response;
 
-  let response = NextResponse.next({ request });
   const supabase = createServerClient(settings.projectUrl, settings.publishableKey, {
     cookieOptions: pilotCookieOptions(settings.secure),
     cookies: {
       getAll: () => request.cookies.getAll(),
-      setAll: (values) => {
+      setAll: (values, headers) => {
         for (const { name, value } of values) request.cookies.set(name, value);
-        response = NextResponse.next({ request });
+        const previousCookies = response.cookies.getAll();
+        response = privateResponse();
+        for (const cookie of previousCookies) response.cookies.set(cookie);
+        for (const [name, value] of Object.entries(headers)) response.headers.set(name, value);
         for (const { name, value, options } of values) response.cookies.set(name, value, options);
       },
     },
   });
-  await supabase.auth.getClaims();
+  try {
+    await supabase.auth.getClaims();
+  } catch {
+    // Protected pages still verify the user with Supabase.
+  }
   response.headers.set("Cache-Control", "private, no-store");
   return response;
 }

@@ -2,7 +2,8 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { signOutPilot } from "@/features/pilot/actions";
 import { PilotCodeForm } from "@/features/pilot/code-form";
-import { getPilotAuth } from "@/features/pilot/server";
+import { getPilotSettings } from "@/features/pilot/config";
+import { getPilotUser } from "@/features/pilot/server";
 import { isHostedProofbench, isHostedReviewer } from "@/features/proofbench/sandbox";
 
 export const dynamic = "force-dynamic";
@@ -12,10 +13,10 @@ export default async function PilotAccountPage({
 }: {
   searchParams: Promise<{ notice?: string }>;
 }) {
-  const pilot = await getPilotAuth(false);
-  if (!pilot) notFound();
-  const { data: { user }, error } = await pilot.supabase.auth.getUser();
-  if (error || !user) redirect("/pilot");
+  const settings = getPilotSettings();
+  if (!settings) notFound();
+  const user = await getPilotUser();
+  if (!user) redirect("/pilot");
   const { notice } = await searchParams;
   const phoneVerified = user.factors?.some((factor) => factor.factor_type === "phone" && factor.status === "verified");
   const canReview = user.email_confirmed_at && await isHostedProofbench() &&
@@ -38,7 +39,7 @@ export default async function PilotAccountPage({
       label: "Phone number",
       detail: phoneVerified
         ? "Confirmed with a verification text."
-        : pilot.settings.phoneEnabled
+        : settings.phoneEnabled
           ? "Optional for pilot access; verify when SMS is enabled."
           : "Optional for pilot access in this synthetic preview.",
       complete: Boolean(phoneVerified),
@@ -95,7 +96,7 @@ export default async function PilotAccountPage({
           <p className="eyebrow">Continue when ready</p>
           <h2 id="next-steps-heading">Next steps</h2>
           <p>After account checks, complete your synthetic applicant details and send the built-in identity record to Proofbench for review.</p>
-          {pilot.settings.phoneEnabled && !phoneVerified && (
+          {settings.phoneEnabled && !phoneVerified && (
             <div className="pilot-phone-panel">
               <h3>Verify your phone</h3>
               <p>Phone verification is optional for pilot access.</p>

@@ -1,8 +1,7 @@
 "use server";
 
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { getPilotAuth } from "./server";
+import { getPilotActionAuth } from "./server";
 
 export type PilotFormState = {
   contact?: string;
@@ -17,15 +16,9 @@ const phonePattern = /^\+[1-9]\d{7,14}$/;
 const codePattern = /^\d{6}$/;
 const pilotPhoneFactorName = "HousingBridge pilot phone";
 
-async function pilotActionAuth() {
-  const pilot = await getPilotAuth(true);
-  if (!pilot || (await headers()).get("origin") !== pilot.settings.origin) return null;
-  return pilot;
-}
-
 export async function signInWithPilotGoogle(signUp = false) {
   const entryPath = signUp === true ? "/pilot/sign-up" : "/pilot";
-  const pilot = await pilotActionAuth();
+  const pilot = await getPilotActionAuth();
   if (!pilot) redirect(`${entryPath}?notice=unavailable`);
 
   const { data, error } = await pilot.supabase.auth.signInWithOAuth({
@@ -55,7 +48,7 @@ async function handlePilotEmailCode(
   previous: PilotFormState,
   form: FormData
 ): Promise<PilotFormState> {
-  const pilot = await pilotActionAuth();
+  const pilot = await getPilotActionAuth();
   if (!pilot) return { message: "Pilot sign-in is unavailable. Open the configured pilot address." };
   if (!pilot.settings.emailEnabled) return { message: "Email code sign-in is unavailable." };
 
@@ -87,7 +80,7 @@ export async function verifyPilotPhone(
   previous: PilotFormState,
   form: FormData
 ): Promise<PilotFormState> {
-  const pilot = await pilotActionAuth();
+  const pilot = await getPilotActionAuth();
   if (!pilot?.settings.phoneEnabled) return { message: "SMS verification is unavailable." };
 
   const { data: { user }, error: userError } = await pilot.supabase.auth.getUser();
@@ -146,10 +139,10 @@ export async function verifyPilotPhone(
 }
 
 export async function signOutPilot(form: FormData) {
-  const pilot = await pilotActionAuth();
+  const pilot = await getPilotActionAuth();
   if (!pilot) redirect("/pilot");
-  const { data: { user } } = await pilot.supabase.auth.getUser();
-  if (!user || user.id !== form.get("userId")) redirect("/pilot");
+  const { data: { user }, error: userError } = await pilot.supabase.auth.getUser();
+  if (userError || !user || user.id !== form.get("userId")) redirect("/pilot");
   const { error } = await pilot.supabase.auth.signOut({ scope: "local" });
   if (error) redirect("/pilot/account?notice=sign-out");
   redirect("/pilot");

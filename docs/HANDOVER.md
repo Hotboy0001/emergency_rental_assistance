@@ -1,5 +1,9 @@
 # HousingBridge handover
 
+## Authentication follow-up
+
+After the authentication changes reach staging, verify Google and email-code sign-in, refresh after access-token expiry, current-session sign-out, and Proofbench review with an authorized test account. Use the [authentication plan](AUTHENTICATION_PLAN.md) to track release requirements.
+
 ## Applicant details milestone
 
 The protected applicant profile now captures synthetic first/last name, date of birth, phone number, residential state, and residential address. The server validates and revision-guards these fields, and the profile progress bar counts complete personal details and address sections. Draft review surfaces the profile status and links back to `/workspace/applicant/profile`; Proofbench and the existing email/phone checks remain the submission gates. Keep this workflow synthetic until an authorized identity provider and retention policy are approved.

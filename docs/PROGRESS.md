@@ -1,5 +1,11 @@
 # HousingBridge progress
 
+## Pilot authentication review
+
+Updated pilot cookie refresh and private response handling. Proofbench decisions now use a writable Supabase client for refresh, enforce the configured origin, and check the reviewer account that rendered the form. OAuth callback errors return to sign-in with a generic message.
+
+Codex verified 50 unit tests, lint, type-checking, and the production build. The refresh and logout tests use a mocked provider. Live Google sign-in, email codes, expired-session refresh, and Proofbench approval still need a staging pass.
+
 ## Applicant application details and progress
 
 Extended the protected synthetic applicant profile with server-validated first name, last name, date of birth, phone number, residential state, and residential address fields. Values are stored account-scoped in SQLite with the existing optimistic revision guard and legacy-column migration. Personal details and address now contribute to the existing 100% server-calculated progress bar, and draft review shows a direct link back to incomplete applicant details. Proofbench remains the synthetic identity gate; no real identity data, uploads, or provider callbacks are used.

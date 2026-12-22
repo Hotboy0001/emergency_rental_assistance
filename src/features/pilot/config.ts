@@ -31,6 +31,13 @@ export function getPilotSettings() {
   }
 }
 
+export const pilotCookieName = "hb_pilot_auth";
+
+export function hasPilotSessionCookie(cookies: readonly { name: string; value: string }[]) {
+  return cookies.some(({ name, value }) => Boolean(value) &&
+    (name === pilotCookieName || /^hb_pilot_auth\.\d+$/.test(name)));
+}
+
 export function pilotCookieOptions(secure: boolean) {
-  return { name: "hb_pilot_auth", path: "/pilot", httpOnly: true, sameSite: "lax" as const, secure };
+  return { name: pilotCookieName, path: "/pilot", httpOnly: true, sameSite: "lax" as const, secure };
 }

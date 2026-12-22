@@ -6,7 +6,7 @@ import { forbidden, redirect } from "next/navigation";
 import { getSupportedDraftProgramId } from "@/lib/programs";
 import {
   accountCookie,
-  accountSessionLifetime,
+  accountCookieOptions,
   isAccountPreset,
   isAuthProvider,
   type AccountRole,
@@ -72,13 +72,7 @@ export async function enrollSandboxAccount(formData: FormData) {
 
   const enrolled = await accountStore().enroll(preset, provider);
   // Set only the account-session cookie; never read or modify hb_draft_session.
-  jar.set(accountCookie, enrolled.token, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: accountSessionLifetime,
-  });
+  jar.set(accountCookie, enrolled.token, accountCookieOptions());
 
   if (mode === "register") {
     redirect(`/verify-email?notice=enrolled${programQuery}`);
@@ -142,13 +136,7 @@ export async function returnWithSandboxKey(
     };
   }
 
-  jar.set(accountCookie, outcome.token, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: accountSessionLifetime,
-  });
+  jar.set(accountCookie, outcome.token, accountCookieOptions());
 
   redirect(`/account?notice=returned${programQuery}`);
 }

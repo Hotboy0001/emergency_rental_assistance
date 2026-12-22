@@ -1,26 +1,34 @@
 import Link from "next/link";
 import { forbidden, notFound, redirect } from "next/navigation";
 import { isUuid } from "@/features/drafts/config";
-import { getPilotAuth } from "@/features/pilot/server";
+import { getPilotSettings } from "@/features/pilot/config";
+import { getPilotActionAuth, getPilotUser } from "@/features/pilot/server";
 import { decideHostedCheck, isHostedProofbench, isHostedReviewer, pendingHostedChecks } from "@/features/proofbench/sandbox";
 
 export const dynamic = "force-dynamic";
 
 const queuePath = "/pilot/proofbench";
 
-async function requireReviewer() {
-  if (!await isHostedProofbench()) notFound();
-  const pilot = await getPilotAuth(false);
-  if (!pilot) notFound();
-  const { data: { user }, error } = await pilot.supabase.auth.getUser();
-  if (error || !user) redirect("/pilot");
+async function requireReviewer(write = false) {
+  if (!getPilotSettings() || !await isHostedProofbench()) notFound();
+  let user;
+  if (write) {
+    const pilot = await getPilotActionAuth();
+    if (!pilot) forbidden();
+    const result = await pilot.supabase.auth.getUser();
+    user = result.error ? null : result.data.user;
+  } else {
+    user = await getPilotUser();
+  }
+  if (!user) redirect("/pilot");
   if (!user.email_confirmed_at || !await isHostedReviewer(user.id)) forbidden();
   return user.id;
 }
 
 async function reviewSample(form: FormData) {
   "use server";
-  const reviewerId = await requireReviewer();
+  const reviewerId = await requireReviewer(true);
+  if (form.get("reviewerId") !== reviewerId) redirect(`${queuePath}?notice=stale`);
   const checkId = form.get("checkId");
   const decision = form.get("decision");
   if (!isUuid(checkId) || (decision !== "approved" && decision !== "retry_required")) {
@@ -35,10 +43,11 @@ const messages: Record<string, string> = {
   retry_required: "Retake requested.",
   conflict: "That check has already changed. Review the current queue.",
   invalid: "Choose an available check and a review decision.",
+  stale: "Your reviewer account changed. Review the current queue before deciding.",
 };
 
 export default async function ProofbenchReviewPage({ searchParams }: { searchParams: Promise<{ notice?: string }> }) {
-  await requireReviewer();
+  const reviewerId = await requireReviewer();
   const [checks, { notice }] = await Promise.all([pendingHostedChecks(), searchParams]);
   return (
     <div className="container narrow page stack">
@@ -61,6 +70,7 @@ export default async function ProofbenchReviewPage({ searchParams }: { searchPar
           <p>Applicant reference <code>{check.account_id}</code></p>
           <p>Evidence: built-in sample identity record and matching sample ownership record.</p>
           <form action={reviewSample} className="actions">
+            <input type="hidden" name="reviewerId" value={reviewerId} />
             <input type="hidden" name="checkId" value={check.id} />
             <button className="button" name="decision" value="approved">Approve sample identity</button>
             <button className="button secondary" name="decision" value="retry_required">Request a retake</button>

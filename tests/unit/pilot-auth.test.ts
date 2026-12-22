@@ -1,23 +1,28 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { signInWithPilotEmail, signInWithPilotGoogle, signUpWithPilotEmail, verifyPilotPhone } from "../../src/features/pilot/actions";
+import { signInWithPilotEmail, signInWithPilotGoogle, signUpWithPilotEmail, signOutPilot, verifyPilotPhone } from "../../src/features/pilot/actions";
 
-const { auth, getPilotAuth, headers } = vi.hoisted(() => ({
+const { auth, getPilotSettings, headers } = vi.hoisted(() => ({
   auth: {
     signInWithOAuth: vi.fn(),
     signInWithOtp: vi.fn(),
     verifyOtp: vi.fn(),
     getUser: vi.fn(),
+    signOut: vi.fn(),
     mfa: { enroll: vi.fn(), challenge: vi.fn(), verify: vi.fn() },
   },
-  getPilotAuth: vi.fn(),
+  getPilotSettings: vi.fn(),
   headers: vi.fn(),
 }));
 
-vi.mock("next/headers", () => ({ headers }));
+vi.mock("next/headers", () => ({ headers, cookies: async () => ({}) }));
+vi.mock("@supabase/ssr", () => ({ createServerClient: () => ({ auth }) }));
+vi.mock("../../src/features/pilot/config", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../src/features/pilot/config")>(),
+  getPilotSettings,
+}));
 vi.mock("next/navigation", () => ({
   redirect: (path: string) => { throw new Error(`Redirect to ${path}`); },
 }));
-vi.mock("../../src/features/pilot/server", () => ({ getPilotAuth }));
 
 function form(fields: Record<string, string>) {
   const data = new FormData();
@@ -33,7 +38,7 @@ describe("pilot sign-in actions", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     headers.mockResolvedValue(new Headers({ origin }));
-    getPilotAuth.mockResolvedValue({ settings: { origin, emailEnabled: true, phoneEnabled: true }, supabase: { auth } });
+    getPilotSettings.mockReturnValue({ origin, emailEnabled: true, phoneEnabled: true });
   });
 
   it("starts Google with a callback at the configured origin", async () => {
@@ -67,7 +72,7 @@ describe("pilot sign-in actions", () => {
   });
 
   it("keeps unconfigured and wrong-origin requests from reaching the provider", async () => {
-    getPilotAuth.mockResolvedValueOnce(null);
+    getPilotSettings.mockReturnValueOnce(null);
     await expect(signInWithPilotGoogle()).rejects.toThrow("Redirect to /pilot?notice=unavailable");
     headers.mockResolvedValueOnce(new Headers({ origin: "https://unrelated.example.test" }));
     await expect(signInWithPilotEmail({}, form({ email }))).resolves.toHaveProperty("message");
@@ -76,7 +81,7 @@ describe("pilot sign-in actions", () => {
   });
 
   it("keeps disabled email sign-in from sending or verifying a code", async () => {
-    getPilotAuth.mockResolvedValue({ settings: { origin, emailEnabled: false }, supabase: { auth } });
+    getPilotSettings.mockReturnValue({ origin, emailEnabled: false });
 
     await expect(signInWithPilotEmail({}, form({ email, intent: "send" })))
       .resolves.toMatchObject({ message: "Email code sign-in is unavailable." });
@@ -84,6 +89,17 @@ describe("pilot sign-in actions", () => {
       .resolves.toMatchObject({ message: "Email code sign-in is unavailable." });
     expect(auth.signInWithOtp).not.toHaveBeenCalled();
     expect(auth.verifyOtp).not.toHaveBeenCalled();
+  });
+
+  it("signs out only the current pilot session and rejects stale or missing-origin requests", async () => {
+    auth.getUser.mockResolvedValue({ error: null, data: { user: { id: "current-user" } } });
+    headers.mockResolvedValueOnce(new Headers());
+    await expect(signOutPilot(form({ userId: "current-user" }))).rejects.toThrow("Redirect to /pilot");
+    await expect(signOutPilot(form({ userId: "old-user" }))).rejects.toThrow("Redirect to /pilot");
+    expect(auth.signOut).not.toHaveBeenCalled();
+    auth.signOut.mockResolvedValue({ error: null });
+    await expect(signOutPilot(form({ userId: "current-user" }))).rejects.toThrow("Redirect to /pilot");
+    expect(auth.signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
   });
 
   it("binds the SMS challenge to a phone factor on the signed-in account", async () => {

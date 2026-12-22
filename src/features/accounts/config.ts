@@ -4,6 +4,16 @@ export const accountCookie = "hb_account_session";
 export const accountSessionLifetime = 60 * 60 * 24; // 24 hours
 export const accountReturnKeyLifetime = 60 * 60 * 24 * 7; // 7 days
 
+export function accountCookieOptions(secure = process.env.NODE_ENV === "production") {
+  return {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure,
+    path: "/",
+    maxAge: accountSessionLifetime,
+  };
+}
+
 export function normalizeReturnKey(value: unknown): string {
   return typeof value === "string" ? value.trim().toUpperCase() : "";
 }
