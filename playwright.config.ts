@@ -11,6 +11,7 @@ export default defineConfig({
     command: "pnpm dev",
     url: "http://localhost:3000",
     reuseExistingServer: false,
+    timeout: 120_000,
     env: {
       ...process.env,
       HB_DRAFT_DB_PATH: ".housingbridge/e2e-drafts.sqlite",

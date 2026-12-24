@@ -1,5 +1,9 @@
 # HousingBridge progress
 
+## Engineering baseline
+
+Added credential-free GitHub CI, a liveness route, and a staging runbook. Local verification passed lint, type checking, all 50 unit tests, the production build, and three Chromium smoke tests. GitHub-hosted CI has yet to run. Supabase settings and migrations were unchanged.
+
 ## Homepage design refresh
 
 The homepage now uses a text-led hero with a terracotta search button, numbered guidance, state abbreviations, and a more prominent emergency shelter link. It uses native scrolling and no longer mounts the decorative 3D scene. The state directory and pilot authentication continue to use their existing routes.

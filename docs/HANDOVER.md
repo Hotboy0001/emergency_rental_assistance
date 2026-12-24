@@ -1,5 +1,9 @@
 # HousingBridge handover
 
+## Engineering baseline follow-up
+
+After the CI workflow reaches GitHub, verify the first green run and review whether to make it a required PR check. Keep migration deployment separate from credential-free CI. Before splitting the account store, use the [staging runbook](STAGING_RUNBOOK.md) to define repository contracts around transaction boundaries and test a restore of synthetic data.
+
 ## Authentication follow-up
 
 After the authentication changes reach staging, verify Google and email-code sign-in, refresh after access-token expiry, current-session sign-out, and Proofbench review with an authorized test account. Use the [authentication plan](AUTHENTICATION_PLAN.md) to track release requirements.
