@@ -1,5 +1,11 @@
 # HousingBridge progress
 
+## Homepage design refresh
+
+The homepage now uses a text-led hero with a terracotta search button, numbered guidance, state abbreviations, and a more prominent emergency shelter link. It uses native scrolling and no longer mounts the decorative 3D scene. The state directory and pilot authentication continue to use their existing routes.
+
+Codex verified lint, type checking, 50 unit tests, and the state search at 390 × 844 and 1280 × 800 in Chromium. The changes are local.
+
 ## Pilot authentication review
 
 Updated pilot cookie refresh and private response handling. Proofbench decisions now use a writable Supabase client for refresh, enforce the configured origin, and check the reviewer account that rendered the form. OAuth callback errors return to sign-in with a generic message.

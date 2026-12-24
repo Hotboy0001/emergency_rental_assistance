@@ -200,6 +200,31 @@ body:has(.housing-public) .header-account .button:hover { background: var(--blue
 .housing-coverage:hover { text-decoration: underline; }
 .housing-coverage > svg { flex-shrink: 0; }
 
+.housing-home { --home-sand: #f5efe6; --home-accent: #a93824; --home-ink: #25312c; }
+.housing-home .housing-hero { background: var(--home-sand); }
+.housing-home-hero { padding-block: clamp(2.5rem, 7vw, 6rem); }
+.housing-home .housing-intro h1 { font-size: clamp(2.85rem, 7.6vw, 6.5rem); line-height: .98; }
+.housing-home h1 em { color: var(--home-accent); }
+.housing-home .housing-intro > p { max-width: 47ch; }
+.housing-home .resource-search button { background: var(--home-accent); }
+.housing-home .resource-search button:hover { background: #862d1e; }
+.housing-home .housing-urgent { background: var(--home-ink); color: #fffaf2; }
+.housing-home .housing-urgent a { color: #ffe0cf; }
+.housing-home .housing-urgent :focus-visible { outline-color: #ffe0cf; }
+.housing-home .housing-callout { background: var(--home-sand); color: var(--home-ink); }
+.housing-home .housing-callout :is(h2, a) { color: var(--home-ink); }
+.housing-home .housing-callout .button { background: var(--home-accent); color: white; border-color: transparent; }
+.housing-home .housing-callout .button:hover { background: #862d1e; }
+.housing-home .housing-callout :focus-visible { outline-color: var(--home-accent); }
+.housing-state-code { color: var(--muted); font-size: .78em; font-weight: 600; }
+.housing-home .housing-state-grid a:hover { background: var(--home-sand); }
+.housing-home .housing-start { scroll-margin-top: 1.5rem; }
+.housing-steps { list-style: none; padding: 0; margin: 0; counter-reset: renter-step; }
+.housing-steps li { display: grid; grid-template-columns: 2.2rem minmax(0, 1fr); gap: .25rem 1rem; border-block-start: 1px solid var(--border); padding-block: clamp(.9rem, 2vw, 1.5rem); }
+.housing-steps li::before { counter-increment: renter-step; content: counter(renter-step, decimal-leading-zero) / ""; grid-row: span 2; color: var(--home-accent); font-family: var(--housing-display); font-size: 1.55rem; line-height: 1.15; }
+.housing-steps h3, .housing-steps p { margin: 0; }
+.housing-steps p { grid-column: 2; max-width: 62ch; color: var(--muted); }
+
 .resource-search { max-width: 34rem; margin-top: 1.3rem; }
 .resource-search label { display: block; font-weight: 700; margin-bottom: .42rem; font-size: .91rem; }
 .resource-search > div { display: flex; gap: .45rem; }

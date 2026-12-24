@@ -10,7 +10,7 @@ The protected applicant profile now captures synthetic first/last name, date of 
 
 ## Starting point
 
-The homepage and `/find-assistance` share a renter-first design. Review the compact header, state search, framed hero photo, and 50-state directory on a phone using the protected Vercel preview linked in [Progress](PROGRESS.md). See [Design system](DESIGN_SYSTEM.md) for the public-route styling and motion boundaries.
+The local homepage refresh uses a text-led hero, grouped state search, numbered guide, and native scrolling. After deployment, review the homepage and the 50-state directory on a phone using the protected Vercel preview linked in [Progress](PROGRESS.md). See [Design system](DESIGN_SYSTEM.md) for the public-route styling and motion boundaries.
 
 The protected applicant workspace uses the local Proofbench demo for loopback and a fixture-only Proofbench workflow on canonical Vercel staging. The hosted workflow uses the existing staging database and a separately allowlisted pilot reviewer account. See [Proofbench setup and testing](PROOFBENCH.md). Verify Oakridge County and one optional-phone programme before changing the checklist defaults.
 
