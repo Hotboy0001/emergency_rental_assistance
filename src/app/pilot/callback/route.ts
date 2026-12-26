@@ -24,5 +24,5 @@ export async function GET(request: NextRequest) {
       // A failed exchange returns to sign-in without exposing provider details.
     }
   }
-  return NextResponse.redirect(new URL("/pilot?notice=google", pilot.settings.origin), { headers });
+  return NextResponse.redirect(new URL("/pilot?notice=oauth", pilot.settings.origin), { headers });
 }

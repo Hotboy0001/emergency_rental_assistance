@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { signInWithPilotEmail, signInWithPilotGoogle, signUpWithPilotEmail, signOutPilot, verifyPilotPhone } from "../../src/features/pilot/actions";
+import { signInWithPilotEmail, signInWithPilotFacebook, signInWithPilotGoogle, signUpWithPilotEmail, signOutPilot, verifyPilotPhone } from "../../src/features/pilot/actions";
 
 const { auth, getPilotSettings, headers, setCookie } = vi.hoisted(() => ({
   auth: {
@@ -56,6 +56,19 @@ describe("pilot sign-in actions", () => {
     await expect(signInWithPilotGoogle(true, "NE", "rent")).rejects.toThrow("Redirect to https://accounts.google.com/example");
     expect(setCookie).toHaveBeenCalledWith("hb_pilot_intent", JSON.stringify({ state: "NE", topic: "rent" }),
       expect.objectContaining({ httpOnly: true, sameSite: "lax", path: "/pilot" }));
+  });
+
+  it("starts Facebook only when enabled and preserves the resource context", async () => {
+    await expect(signInWithPilotFacebook(true, "NE", "rent")).rejects.toThrow("Redirect to /pilot/sign-up?notice=unavailable");
+    expect(auth.signInWithOAuth).not.toHaveBeenCalled();
+    getPilotSettings.mockReturnValue({ origin, facebookEnabled: true });
+    auth.signInWithOAuth.mockResolvedValue({ data: { url: "https://www.facebook.com/example" }, error: null });
+    await expect(signInWithPilotFacebook(true, "NE", "rent")).rejects.toThrow("Redirect to https://www.facebook.com/example");
+    expect(auth.signInWithOAuth).toHaveBeenCalledWith({
+      provider: "facebook", options: { redirectTo: `${origin}/pilot/callback`, skipBrowserRedirect: true },
+    });
+    expect(setCookie).toHaveBeenCalledWith("hb_pilot_intent", JSON.stringify({ state: "NE", topic: "rent" }),
+      expect.objectContaining({ httpOnly: true, path: "/pilot" }));
   });
 
   it("sends email and requires a provider-confirmed code before opening the account", async () => {

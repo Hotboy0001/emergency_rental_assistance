@@ -1,5 +1,11 @@
 # HousingBridge sign-in pilot
 
+## Optional Facebook sign-in
+
+Create a Meta developer app and configure Facebook Login with the email permission. In Meta's valid OAuth redirect URIs, enter the callback shown in the Supabase Facebook provider panel, typically `https://<project-ref>.supabase.co/auth/v1/callback`. Enter the Meta app ID and secret in Supabase's Facebook provider settings and enable it. Configure Meta app access for your test users before testing.
+
+Set `HB_PILOT_FACEBOOK_ENABLED=1` in the HousingBridge pilot environment after configuring the provider. Redeploy and test both account entry pages. Keep the existing HousingBridge `/pilot/callback` in Supabase's redirect allowlist. Never put the Meta app secret in client code or Git. [Supabase Facebook setup](https://supabase.com/docs/guides/auth/social-sign-in/auth-facebook)
+
 The pilot provides a real HousingBridge identity through Supabase Auth. The pilot account shows your verified email and optional phone status. The sample rental assistance workflow uses separate synthetic accounts and local SQLite. Use sample information in rental forms.
 
 Use **Sign in** (`/pilot`) to email a code to an existing account or **Sign up** (`/pilot/sign-up`) to start email enrolment. Both pages support Google, which creates a HousingBridge account on the first authorized Google sign-in when provider enrolment is enabled. Both email flows verify the six-digit code before opening the account.

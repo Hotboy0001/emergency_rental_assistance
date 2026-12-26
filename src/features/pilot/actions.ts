@@ -19,19 +19,28 @@ const codePattern = /^\d{6}$/;
 const pilotPhoneFactorName = "HousingBridge pilot phone";
 
 export async function signInWithPilotGoogle(signUp = false, state?: string, topic?: string) {
+  return signInWithPilotProvider("google", signUp, state, topic);
+}
+
+export async function signInWithPilotFacebook(signUp = false, state?: string, topic?: string) {
+  return signInWithPilotProvider("facebook", signUp, state, topic);
+}
+
+async function signInWithPilotProvider(provider: "google" | "facebook", signUp: boolean, state?: string, topic?: string) {
   const entryPath = signUp === true ? "/pilot/sign-up" : "/pilot";
   const pilot = await getPilotActionAuth();
   if (!pilot) redirect(`${entryPath}?notice=unavailable`);
+  if (provider === "facebook" && !pilot.settings.facebookEnabled) redirect(`${entryPath}?notice=unavailable`);
   const context = pilotEntryContext(state, topic);
   (await cookies()).set("hb_pilot_intent", JSON.stringify(context), {
     httpOnly: true, secure: pilot.settings.secure, sameSite: "lax", path: "/pilot", maxAge: 600,
   });
 
   const { data, error } = await pilot.supabase.auth.signInWithOAuth({
-    provider: "google",
+    provider,
     options: { redirectTo: `${pilot.settings.origin}/pilot/callback`, skipBrowserRedirect: true },
   });
-  if (error || !data.url) redirect(`${entryPath}?notice=google`);
+  if (error || !data.url) redirect(`${entryPath}?notice=${provider}`);
   redirect(data.url);
 }
 

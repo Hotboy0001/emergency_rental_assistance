@@ -24,6 +24,7 @@ export function getPilotSettings() {
       origin: site.origin,
       secure: site.protocol === "https:",
       emailEnabled: process.env.HB_PILOT_EMAIL_ENABLED !== "0",
+      facebookEnabled: process.env.HB_PILOT_FACEBOOK_ENABLED === "1",
       phoneEnabled: process.env.HB_PILOT_PHONE_VERIFICATION === "1",
     };
   } catch {
