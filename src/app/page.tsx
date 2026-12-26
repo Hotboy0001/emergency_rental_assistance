@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowDownRight, ArrowRight, ArrowUpRight } from "lucide-react";
+import { ArrowDownRight, ArrowRight } from "lucide-react";
 import { ResourceSearch } from "@/components/resource-search";
 import { HousingHelpTopics } from "@/components/housing-help-topics";
 import { housingHelpUrl, housingResources } from "@/lib/housing-resources";
@@ -23,9 +23,21 @@ export default function Home() {
       <div className="housing-urgent">
         <div className="container">
           <p><strong>Need a place to stay tonight?</strong> Find local shelter and temporary housing.</p>
-          <a href="https://www.usa.gov/emergency-housing">Find emergency shelter <ArrowUpRight size={17} aria-hidden /></a>
+          <Link href="/pilot/sign-up?topic=shelter">Find emergency shelter <ArrowRight size={17} aria-hidden /></Link>
         </div>
       </div>
+
+      <section className="container housing-purpose" aria-labelledby="housing-purpose-title">
+        <div>
+          <h2 id="housing-purpose-title">Why HousingBridge exists</h2>
+        </div>
+        <div className="housing-purpose-copy">
+          <p>When rent becomes difficult to pay, finding the right help can be difficult too. Resources are spread across agencies, and each provider has its own eligibility rules and application process. HousingBridge brings housing resources together so renters can find where to start and connect with the people who can help.</p>
+          <p>During the COVID-19 pandemic, the U.S. Treasury’s Emergency Rental Assistance programs provided more than $46 billion to support eligible households with rent, utilities, and housing stability services. That history shows the importance of connecting people with assistance. Today, availability varies by location and provider.</p>
+          <p><a href="https://home.treasury.gov/system/files/136/ARP_Housing_Investment_Impact_Stories.pdf">Read Treasury’s housing investment stories <ArrowRight size={17} aria-hidden /></a></p>
+          <p className="field-hint">HousingBridge is an independent resource directory. Providers determine eligibility and funding.</p>
+        </div>
+      </section>
 
       <HousingHelpTopics />
 

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { signInWithPilotEmail, signInWithPilotGoogle, signUpWithPilotEmail, signOutPilot, verifyPilotPhone } from "../../src/features/pilot/actions";
 
-const { auth, getPilotSettings, headers } = vi.hoisted(() => ({
+const { auth, getPilotSettings, headers, setCookie } = vi.hoisted(() => ({
   auth: {
     signInWithOAuth: vi.fn(),
     signInWithOtp: vi.fn(),
@@ -12,9 +12,10 @@ const { auth, getPilotSettings, headers } = vi.hoisted(() => ({
   },
   getPilotSettings: vi.fn(),
   headers: vi.fn(),
+  setCookie: vi.fn(),
 }));
 
-vi.mock("next/headers", () => ({ headers, cookies: async () => ({}) }));
+vi.mock("next/headers", () => ({ headers, cookies: async () => ({ set: setCookie }) }));
 vi.mock("@supabase/ssr", () => ({ createServerClient: () => ({ auth }) }));
 vi.mock("../../src/features/pilot/config", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../src/features/pilot/config")>(),
@@ -48,6 +49,13 @@ describe("pilot sign-in actions", () => {
       provider: "google",
       options: { redirectTo: `${origin}/pilot/callback`, skipBrowserRedirect: true },
     });
+  });
+
+  it("keeps only validated resource context during Google sign-in", async () => {
+    auth.signInWithOAuth.mockResolvedValue({ data: { url: "https://accounts.google.com/example" }, error: null });
+    await expect(signInWithPilotGoogle(true, "NE", "rent")).rejects.toThrow("Redirect to https://accounts.google.com/example");
+    expect(setCookie).toHaveBeenCalledWith("hb_pilot_intent", JSON.stringify({ state: "NE", topic: "rent" }),
+      expect.objectContaining({ httpOnly: true, sameSite: "lax", path: "/pilot" }));
   });
 
   it("sends email and requires a provider-confirmed code before opening the account", async () => {

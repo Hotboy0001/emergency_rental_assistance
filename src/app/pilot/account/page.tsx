@@ -5,19 +5,24 @@ import { PilotCodeForm } from "@/features/pilot/code-form";
 import { getPilotSettings } from "@/features/pilot/config";
 import { getPilotUser } from "@/features/pilot/server";
 import { isHostedProofbench, isHostedReviewer } from "@/features/proofbench/sandbox";
+import { pilotEntryContext } from "@/features/pilot/entry-context";
 
 export const dynamic = "force-dynamic";
 
 export default async function PilotAccountPage({
   searchParams,
 }: {
-  searchParams: Promise<{ notice?: string }>;
+  searchParams: Promise<{ notice?: string; state?: string; topic?: string }>;
 }) {
   const settings = getPilotSettings();
   if (!settings) notFound();
   const user = await getPilotUser();
   if (!user) redirect("/pilot");
-  const { notice } = await searchParams;
+  const { notice, state, topic } = await searchParams;
+  const context = pilotEntryContext(state, topic);
+  const resourceUrl = context.topic === "shelter" ? "https://www.usa.gov/emergency-housing"
+    : context.topic === "affordable" ? "https://www.usa.gov/rental-housing-programs"
+      : `/find-assistance${context.state ? `?state=${context.state}` : ""}`;
   const phoneVerified = user.factors?.some((factor) => factor.factor_type === "phone" && factor.status === "verified");
   const canReview = user.email_confirmed_at && await isHostedProofbench() &&
     await isHostedReviewer(user.id).catch(() => false);
@@ -59,6 +64,12 @@ export default async function PilotAccountPage({
         <span className="pilot-account-mark" aria-hidden="true">HB</span>
       </header>
       {notice === "sign-out" && <p role="alert">Sign-out could not be completed. Please try again.</p>}
+      {context.topic && <section className="card stack">
+        <h2>Continue to your resources</h2>
+        <Link className="button" href={resourceUrl}>
+          {context.topic === "shelter" ? "Find emergency shelter" : context.topic === "affordable" ? "Find affordable housing" : `Find rental help${context.state ? ` in ${context.state}` : ""}`}
+        </Link>
+      </section>}
       <section className="pilot-progress-hero" aria-labelledby="pilot-progress-heading">
         <div className="pilot-progress-copy">
           <p className="eyebrow">Account verification</p>

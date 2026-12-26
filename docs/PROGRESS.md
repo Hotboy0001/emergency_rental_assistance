@@ -1,5 +1,15 @@
 # HousingBridge progress
 
+## Homepage purpose
+
+Added a responsive section explaining the directory’s purpose, the historical context of Treasury’s pandemic rental assistance, and the distinction between HousingBridge and funding providers. Typecheck, lint, and the three focused homepage Chromium tests passed locally.
+
+## Homepage account and support routing
+
+State selection and the rent, shelter, and affordable housing topics now open pilot account entry. Supported context is retained through sign-in and offered as a resource link on the account page. Counselor, disaster, and HousingBridge help topics open configured customer chat, with the customer-support section as a fallback.
+
+Local verification covered type checking, lint, and the focused homepage Chromium tests at mobile and desktop widths. Live provider sign-in was not exercised in this change.
+
 ## Engineering baseline
 
 Added credential-free GitHub CI, a liveness route, and a staging runbook. Local verification passed lint, type checking, all 50 unit tests, the production build, and three Chromium smoke tests. GitHub-hosted CI has yet to run. Supabase settings and migrations were unchanged.

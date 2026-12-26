@@ -10,6 +10,7 @@ import { AccountAuthView } from "@/features/accounts/auth-views";
 import { authPages, hasKey, publicPages, roles } from "@/lib/catalog";
 import { counselorDirectory, emergencyRentHelpUrl, housingHelpUrl } from "@/lib/housing-resources";
 import type { SupportedDraftProgramId } from "@/lib/programs";
+import { getSupportChatUrl } from "@/lib/support-chat";
 
 const protectedAuthPages = new Set(["verify-email", "verify-phone", "sessions"]);
 const mainNavigation = [
@@ -41,14 +42,6 @@ export function PublicHeader({ pilotEnabled, pilotAuthenticated }: { pilotEnable
       </div>
     </header>
   );
-}
-
-function getSupportChatUrl() {
-  const websiteId = process.env.HB_CRISP_WEBSITE_ID?.trim();
-  if (!websiteId || !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(websiteId)) return null;
-  const url = new URL("https://go.crisp.chat/chat/embed/");
-  url.searchParams.set("website_id", websiteId);
-  return url.href;
 }
 
 export function publicStaticParams() {

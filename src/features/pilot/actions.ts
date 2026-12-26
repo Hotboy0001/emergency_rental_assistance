@@ -2,6 +2,8 @@
 
 import { redirect } from "next/navigation";
 import { getPilotActionAuth } from "./server";
+import { cookies } from "next/headers";
+import { pilotContextUrl, pilotEntryContext } from "./entry-context";
 
 export type PilotFormState = {
   contact?: string;
@@ -16,10 +18,14 @@ const phonePattern = /^\+[1-9]\d{7,14}$/;
 const codePattern = /^\d{6}$/;
 const pilotPhoneFactorName = "HousingBridge pilot phone";
 
-export async function signInWithPilotGoogle(signUp = false) {
+export async function signInWithPilotGoogle(signUp = false, state?: string, topic?: string) {
   const entryPath = signUp === true ? "/pilot/sign-up" : "/pilot";
   const pilot = await getPilotActionAuth();
   if (!pilot) redirect(`${entryPath}?notice=unavailable`);
+  const context = pilotEntryContext(state, topic);
+  (await cookies()).set("hb_pilot_intent", JSON.stringify(context), {
+    httpOnly: true, secure: pilot.settings.secure, sameSite: "lax", path: "/pilot", maxAge: 600,
+  });
 
   const { data, error } = await pilot.supabase.auth.signInWithOAuth({
     provider: "google",
@@ -73,7 +79,7 @@ async function handlePilotEmailCode(
   if (error || !data.session) {
     return { contact, pending: true, message: "That code could not be verified. Try again or request a new code." };
   }
-  redirect("/pilot/account");
+  redirect(pilotContextUrl("/pilot/account", form.get("state"), form.get("topic")));
 }
 
 export async function verifyPilotPhone(

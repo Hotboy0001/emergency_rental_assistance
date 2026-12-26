@@ -80,22 +80,22 @@ test("public directory and sandbox account flow are reachable", async ({ page },
   for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
     await page.setViewportSize(viewport);
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "Find help with rent." })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Help with rent/ })).toBeVisible();
     const help = page.getByRole("region", { name: "How can we help?" });
     await expect(help.getByRole("link")).toHaveCount(8);
     await help.getByRole("link", { name: /Speak to a housing counselor/ }).click();
-    await expect(page).toHaveURL(/\/contact#housing-counseling$/);
+    await expect(page).toHaveURL(/\/contact#housingbridge-support$/);
     await expect(page.getByRole("link", { name: "Find a housing counselor" })).toHaveAttribute("href", /^https:\/\/www\.hud\.gov\//);
     await expect(page.getByRole("heading", { name: "HousingBridge customer support" })).toBeVisible();
     await page.goto("/");
     await expect(page.getByRole("button", { name: "Support", exact: true })).toHaveCount(0);
     await expect(page.locator("main")).not.toContainText(/sample|fictional/i);
-    await page.locator(".housing-photo img").evaluate((image: HTMLImageElement) => image.decode());
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`housing-home-${viewport.width}.png`), fullPage: true });
 
     await page.getByLabel("Choose your state").selectOption("NE");
-    await page.getByRole("button", { name: "Find rental help" }).click();
+    await expect(page).toHaveURL(/\/pilot\/sign-up\?state=NE&topic=rent$/);
+    await page.goto("/find-assistance?state=NE");
     await expect(page.getByRole("heading", { name: "Resources in Nebraska" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Nebraska Investment Finance Authority" })).toHaveAttribute("href", "https://www.nifa.org/emergency-rental-assistance");
     await expect(page.getByRole("link", { name: "Alaska Housing Finance Corporation" })).toHaveCount(0);

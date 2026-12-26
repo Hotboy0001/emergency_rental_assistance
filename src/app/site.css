@@ -219,6 +219,14 @@ body:has(.housing-public) .header-account .button:hover { background: var(--blue
 .housing-state-code { color: var(--muted); font-size: .78em; font-weight: 600; }
 .housing-home .housing-state-grid a:hover { background: var(--home-sand); }
 .housing-home .housing-start { scroll-margin-top: 1.5rem; }
+.housing-purpose { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 1rem 3rem; border-top: 1px solid var(--border); padding-block: clamp(1.8rem, 4.3vw, 3.8rem) 0; }
+.housing-purpose h2 { font-family: var(--housing-display); font-weight: 400; letter-spacing: -.035em; font-size: clamp(2rem, 3.8vw, 3.5rem); line-height: 1; margin: 0; }
+.housing-purpose-copy { max-width: 68ch; }
+.housing-purpose-copy p { margin: 0 0 .9rem; }
+.housing-purpose-copy a { display: inline-flex; align-items: center; gap: .4rem; }
+@media (max-width: 700px) {
+  .housing-purpose { grid-template-columns: 1fr; }
+}
 .housing-steps { list-style: none; padding: 0; margin: 0; counter-reset: renter-step; }
 .housing-steps li { display: grid; grid-template-columns: 2.2rem minmax(0, 1fr); gap: .25rem 1rem; border-block-start: 1px solid var(--border); padding-block: clamp(.9rem, 2vw, 1.5rem); }
 .housing-steps li::before { counter-increment: renter-step; content: counter(renter-step, decimal-leading-zero) / ""; grid-row: span 2; color: var(--home-accent); font-family: var(--housing-display); font-size: 1.55rem; line-height: 1.15; }

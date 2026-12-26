@@ -1,8 +1,12 @@
 import { PilotEntryView } from "@/features/pilot/entry-view";
+import { redirect } from "next/navigation";
+import { getPilotUser } from "@/features/pilot/server";
+import { pilotContextUrl } from "@/features/pilot/entry-context";
 
 export const dynamic = "force-dynamic";
 
-export default async function PilotSignInPage({ searchParams }: { searchParams: Promise<{ notice?: string }> }) {
-  const { notice } = await searchParams;
-  return <PilotEntryView notice={notice} />;
+export default async function PilotSignInPage({ searchParams }: { searchParams: Promise<{ notice?: string; state?: string; topic?: string }> }) {
+  const { notice, state, topic } = await searchParams;
+  if (await getPilotUser()) redirect(pilotContextUrl("/pilot/account", state, topic));
+  return <PilotEntryView notice={notice} state={state} topic={topic} />;
 }

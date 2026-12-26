@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPilotAuth } from "@/features/pilot/server";
+import { pilotContextUrl } from "@/features/pilot/entry-context";
 
 export async function GET(request: NextRequest) {
   const headers = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" };
@@ -11,7 +12,13 @@ export async function GET(request: NextRequest) {
     try {
       const { data, error } = await pilot.supabase.auth.exchangeCodeForSession(codes[0]);
       if (!error && data.session) {
-        return NextResponse.redirect(new URL("/pilot/account", pilot.settings.origin), { headers });
+        let context: { state?: unknown; topic?: unknown } = {};
+        try {
+          context = JSON.parse(request.cookies.get("hb_pilot_intent")?.value ?? "{}") ?? {};
+        } catch { /* Ignore malformed context. */ }
+        const response = NextResponse.redirect(new URL(pilotContextUrl("/pilot/account", context.state, context.topic), pilot.settings.origin), { headers });
+        response.cookies.set("hb_pilot_intent", "", { path: "/pilot", maxAge: 0, httpOnly: true, sameSite: "lax", secure: pilot.settings.secure });
+        return response;
       }
     } catch {
       // A failed exchange returns to sign-in without exposing provider details.

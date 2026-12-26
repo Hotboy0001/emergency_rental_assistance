@@ -3,7 +3,7 @@
 import { useActionState } from "react";
 import { signInWithPilotEmail, signUpWithPilotEmail, verifyPilotPhone } from "./actions";
 
-export function PilotCodeForm({ userId, signUp = false }: { userId?: string; signUp?: boolean }) {
+export function PilotCodeForm({ userId, signUp = false, stateCode, topic }: { userId?: string; signUp?: boolean; stateCode?: string; topic?: string }) {
   const phone = userId !== undefined;
   const submitCode = phone ? verifyPilotPhone : signUp ? signUpWithPilotEmail : signInWithPilotEmail;
   const [state, action, pending] = useActionState(submitCode, {});
@@ -12,6 +12,8 @@ export function PilotCodeForm({ userId, signUp = false }: { userId?: string; sig
   return (
     <form className={phone ? "stack" : "stack pilot-email-form"} action={action} aria-busy={pending}>
       {phone && <input type="hidden" name="userId" value={userId} />}
+      {stateCode && <input type="hidden" name="state" value={stateCode} />}
+      {topic && <input type="hidden" name="topic" value={topic} />}
       <div className="draft-field">
         <label htmlFor="pilot-contact">{label}</label>
         <input

@@ -1,5 +1,9 @@
 # HousingBridge handover
 
+## Homepage routing follow-up
+
+Verify the resource handoff after Google and email-code sign-in on staging, and confirm customer-care chat is configured and staffed if live messaging is expected. Emergency housing remains accessible through the public link on the account entry page.
+
 ## Engineering baseline follow-up
 
 After the CI workflow reaches GitHub, verify the first green run and review whether to make it a required PR check. Keep migration deployment separate from credential-free CI. Before splitting the account store, use the [staging runbook](STAGING_RUNBOOK.md) to define repository contracts around transaction boundaries and test a restore of synthetic data.
