@@ -9,6 +9,8 @@ import { PublicHeader } from "@/components/public-page";
 import { Brand } from "@/components/ui";
 import { getPilotSettings } from "@/features/pilot/config";
 import { isPilotAuthenticated } from "@/features/pilot/server";
+import { CustomerSupport } from "@/components/customer-support";
+import { getTawkSettings, supportPhone, supportPhoneHref } from "@/lib/support-chat";
 
 export const metadata: Metadata = {title:{default:"HousingBridge — Find help with rent",template:"%s | HousingBridge"},description:"Find rental assistance and housing resources from providers in your state."};
 export default async function RootLayout({children}: Readonly<{children: React.ReactNode}>) {
@@ -18,6 +20,7 @@ export default async function RootLayout({children}: Readonly<{children: React.R
     <a className="skip" href="#main">Skip to main content</a>
     <PublicHeader pilotEnabled={pilotEnabled} pilotAuthenticated={pilotAuthenticated} />
     <main id="main" tabIndex={-1}>{children}</main>
-    <footer><div className="container footer-inner"><div><Brand/><p>An independent housing resource directory.</p></div><nav aria-label="Footer">{[["About","about"],["FAQs","faq"],["Privacy","privacy"],["Terms","terms"],["Accessibility","accessibility"],["Product demo","demo-portals"]].map(([label,path]) => <Link href={"/"+path} key={path}>{label}</Link>)}</nav></div></footer>
+    <footer><div className="container footer-inner"><div><Brand/><p>An independent housing resource directory.</p><p>General support · <a href={supportPhoneHref}>{supportPhone}</a></p></div><nav aria-label="Footer">{[["About","about"],["FAQs","faq"],["Privacy","privacy"],["Terms","terms"],["Accessibility","accessibility"],["Product demo","demo-portals"]].map(([label,path]) => <Link href={"/"+path} key={path}>{label}</Link>)}</nav></div></footer>
+    <CustomerSupport settings={getTawkSettings()} />
   </body></html>;
 }

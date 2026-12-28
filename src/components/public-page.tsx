@@ -10,7 +10,7 @@ import { AccountAuthView } from "@/features/accounts/auth-views";
 import { authPages, hasKey, publicPages, roles } from "@/lib/catalog";
 import { counselorDirectory, emergencyRentHelpUrl, housingHelpUrl } from "@/lib/housing-resources";
 import type { SupportedDraftProgramId } from "@/lib/programs";
-import { getSupportChatUrl } from "@/lib/support-chat";
+import { getSupportChatUrl, supportPhone, supportPhoneHref } from "@/lib/support-chat";
 
 const protectedAuthPages = new Set(["verify-email", "verify-phone", "sessions"]);
 const mainNavigation = [
@@ -256,7 +256,7 @@ export function PublicPage({
               The public directory puts the selected state in its URL (for example, <code>/find-assistance?state=NE</code>). The demo directory also uses URL parameters for its fictional county and ZIP code filters.
             </p>
             <p>
-              Other interactive features—including the identity verification result selector, preliminary eligibility screener, and support chat canned messages—operate with synthetic fixtures in browser memory and do not send credentials, files, or messages to external government or commercial services.
+              The identity verification result selector and preliminary eligibility screener use synthetic fixtures. When enabled on public pages, Tawk.to hosts customer-care conversations and may process messages, device information, and connection details. Do not send passwords, sign-in codes, identity documents, or sensitive application information through chat.
             </p>
           </section>
 
@@ -306,12 +306,13 @@ export function PublicPage({
             <h2>HousingBridge customer support</h2>
             {supportChatUrl ? (
               <>
-                <p>Message the team about navigating HousingBridge or using your account. The chat opens on Crisp. Keep passwords, sign-in codes, and application documents out of the conversation.</p>
+                <p>Message the team about navigating HousingBridge or using your account. Chat is hosted by Tawk.to. Keep passwords, sign-in codes, and application documents out of the conversation.</p>
                 <a className="button" href={supportChatUrl} rel="noreferrer">Chat with HousingBridge support</a>
               </>
             ) : (
               <p>Live messaging with the HousingBridge team is currently unavailable. The site guide and FAQs cover finding resources, applying with a provider, and using your account.</p>
             )}
+            <p>General support · <a href={supportPhoneHref}>{supportPhone}</a></p>
             <div className="actions"><Link href="/faq">Read the FAQs</Link><Link href="/how-it-works">Read the renter’s guide</Link></div>
           </section>
           <section className="card stack">

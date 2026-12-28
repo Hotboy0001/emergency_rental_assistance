@@ -411,3 +411,6 @@ body:has(.pilot-entry) { background: var(--bg); }
 @media (max-width: 355px) {
   .housing-state-grid { grid-template-columns: 1fr; }
 }
+.customer-support-fallback{position:fixed;right:1rem;bottom:1rem;z-index:30;display:inline-flex;align-items:center;gap:.5rem;min-height:44px;padding:.65rem .9rem;border-radius:999px;background:#25312c;color:#fff;font-weight:700;text-decoration:none;box-shadow:0 2px 10px #0003}
+.customer-support-fallback:focus-visible{outline:3px solid currentColor;outline-offset:3px}
+@media(max-width:600px){.customer-support-fallback{right:.5rem;bottom:.5rem}}
