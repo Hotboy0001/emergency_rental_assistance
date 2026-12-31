@@ -6,6 +6,7 @@ import { getPilotSettings } from "@/features/pilot/config";
 import { getPilotUser } from "@/features/pilot/server";
 import { isHostedProofbench, isHostedReviewer } from "@/features/proofbench/sandbox";
 import { pilotEntryContext } from "@/features/pilot/entry-context";
+import { hostedSettings } from "@/features/pilot/hosted-proofbench";
 
 export const dynamic = "force-dynamic";
 
@@ -107,6 +108,7 @@ export default async function PilotAccountPage({
           <p className="eyebrow">Continue when ready</p>
           <h2 id="next-steps-heading">Next steps</h2>
           <p>After account checks, complete your synthetic applicant details and send the built-in identity record to Proofbench for review.</p>
+          {hostedSettings() && <Link className="button" href="/pilot/verification">Open application verification</Link>}
           {settings.phoneEnabled && !phoneVerified && (
             <div className="pilot-phone-panel">
               <h3>Verify your phone</h3>
