@@ -21,7 +21,7 @@ const mainNavigation = [
 
 export function PublicHeader({ pilotEnabled, pilotAuthenticated }: { pilotEnabled: boolean; pilotAuthenticated: boolean }) {
   return (
-    <header className="top">
+    <header className="top glass-chrome">
       <div className="container header-inner">
         <Brand />
         <nav className="header-links" aria-label="Main navigation">

@@ -4,6 +4,7 @@ import "@fontsource/public-sans/600.css";
 import "@fontsource/public-sans/700.css";
 import "@fontsource/dm-serif-text/latin-400.css";
 import "./site.css";
+import "./shell-glass.css";
 import Link from "next/link";
 import { PublicHeader } from "@/components/public-page";
 import { Brand } from "@/components/ui";
