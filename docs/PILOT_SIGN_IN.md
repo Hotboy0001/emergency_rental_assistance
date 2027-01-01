@@ -1,5 +1,11 @@
 # HousingBridge sign-in pilot
 
+## Local email and phone verification
+
+In development, a configured loopback pilot origin follows the actual localhost or 127.0.0.1 port serving the app. Server actions still require the request Origin to match that exact origin. Add the local `/pilot/callback` URL to Supabase's redirect allowlist when testing social sign-in on a different port. Hosted origins remain fixed to `HB_PILOT_SITE_URL`.
+
+For phone contact verification, first select an SMS verification provider and confirm its per-message pricing and supported countries. Keep Supabase Phone MFA disabled on Free. A separate contact-verification flow should bind challenges to the authenticated user, rate-limit requests and attempts, and store only the minimum verified contact information. Provider credentials and a reviewed database migration are required before enabling it.
+
 ## Optional Facebook sign-in
 
 Create a Meta developer app and configure Facebook Login with the email permission. In Meta's valid OAuth redirect URIs, enter the callback shown in the Supabase Facebook provider panel, typically `https://<project-ref>.supabase.co/auth/v1/callback`. Enter the Meta app ID and secret in Supabase's Facebook provider settings and enable it. Configure Meta app access for your test users before testing.
@@ -34,7 +40,13 @@ HB_PILOT_PHONE_VERIFICATION=0
 
 Use Google in one browser profile and email in another. Check that an invalid code leaves you signed out, that the correct code opens **Your HousingBridge pilot account**, and that signing out redirects an account revisit to the sign-in page.
 
-## Add optional phone verification
+## Phone verification on staging
+
+The current phone form uses Supabase Phone MFA. Supabase lists Phone MFA as a paid add-on on Pro, Team, and Enterprise, so leave `HB_PILOT_PHONE_VERIFICATION=0` on the staging Free project. The existing Google and email-code sign-in options are independent of this flag. [Supabase Phone MFA pricing](https://supabase.com/docs/guides/auth/auth-mfa/phone#pricing)
+
+For optional contact-number verification on the Free project, verify the number after sign-in through an SMS provider and store the verification result separately from Supabase's MFA factors. Validate the code with the provider and scope the challenge to the signed-in account. This would be a separate integration from the form below. [Twilio Verify trial limits](https://www.twilio.com/docs/usage/trials/try-out-verify)
+
+### Existing Supabase Phone MFA flow
 
 1. Create a Twilio Verify service and enable SMS for the countries you intend to test. In Supabase Auth, enable **Phone MFA**, keep the phone code length at six digits, and select Twilio Verify in the SMS provider settings and enter the Twilio Account SID, Auth Token, and Verify Service SID. Keep those settings in Supabase. [Supabase phone factors and SMS provider setup](https://supabase.com/docs/guides/auth/auth-mfa/phone)
 2. Set `HB_PILOT_PHONE_VERIFICATION=1` in the pilot environment and restart it. Sign in with Google or email, then choose **Verify phone by text** on the pilot account page. Enter a number with its country code, request the text, and enter the code.

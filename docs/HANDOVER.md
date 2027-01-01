@@ -1,5 +1,9 @@
 # HousingBridge handover
 
+## Proofbench contract follow-up
+
+For local testing, configure the dedicated signing key and tenant as described in [Proofbench setup](PROOFBENCH.md). The separate hosted synthetic integration is documented in [Hosted Proofbench](HOSTED_PROOFBENCH.md). Verify the full staging handoff and reviewer access before relying on it.
+
 ## Homepage routing follow-up
 
 Verify the resource handoff after Google and email-code sign-in on staging, and confirm customer-care chat is configured and staffed if live messaging is expected. Emergency housing remains accessible through the public link on the account entry page.
@@ -49,3 +53,16 @@ The Supabase schema migration contains the two private staging snapshot rows and
    - Decide whether a user-initiated anonymous-draft claim flow into `account_application_drafts` is wanted, or continue keeping `hb_account_session` and `hb_draft_session` permanently separate.
    - Plan authorized external OAuth/Login.gov, password & key-loss/account recovery, hosted identity proofing, document uploads, and PostgreSQL/Prisma migration.
    - Keep this checkout synthetic with no real applicant credentials or PII; DevBridge remains suspended.
+# Customer-care staging handover
+
+The HousingBridge Tawk.to property is connected to
+https://housingbridge-staging.vercel.app/. A synthetic chat and reply were
+verified in the visitor widget and active-chat dashboard. Missed-chat and
+offline-form email notifications were configured for the current owner.
+Confirm receipt on a representative's device and invite the remaining staff
+before relying on 24/7 coverage. See [the support runbook](CUSTOMER_SUPPORT.md).
+
+The staging deployment was made directly from the tracked baseline plus the
+support changes. Local checkpoint `203683b` contains the support implementation.
+Push it to the staging branch before the next Git-based deployment so the
+integration is retained.

@@ -1,5 +1,13 @@
 # Proofbench sandbox integration
 
+## Signed local results
+
+For the local Proofbench API, configure a distinct random signing secret of at least 32 bytes as `PROOFBENCH_RESULT_SIGNING_KEY` in Proofbench and `HB_PROOFBENCH_RESULT_SIGNING_KEY` in HousingBridge. Set `PROOFBENCH_RESULT_TENANT_ID` to the dedicated Proofbench tenant ID used by HousingBridge's operator key. Keep both secrets server-side in ignored environment files. The signed-result endpoint is restricted to that tenant.
+
+HousingBridge requests `GET /v1/checks/by-reference/{reference}/result` with the operator credential. Proofbench returns a five-minute HMAC-signed result bound to the reference and check ID. HousingBridge validates the signature, issuer, audience, reference, status and expiry on the server. Missing or invalid results fail closed. The browser receives no signing secret and cannot approve a submission.
+
+This contract is for the local synthetic sandbox. The separately hosted synthetic flow is documented in [Hosted Proofbench](HOSTED_PROOFBENCH.md). Neither flow establishes real identity verification.
+
 Proofbench runs the synthetic identity check and reviewer workflow. HousingBridge creates and resumes checks from the protected applicant identity page. It sends an opaque sandbox account reference and requests only the latest check ID and status. It does not fetch IDs, selfies, extracted fields, or reviewer notes.
 
 ## Test the hosted sample flow

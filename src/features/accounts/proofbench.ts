@@ -1,5 +1,6 @@
 import { headers } from "next/headers";
 import { isHostedProofbench, readHostedCheck } from "@/features/proofbench/sandbox";
+import { verifyProofbenchResult } from "./proofbench-result";
 
 const statuses = ["created", "in_progress", "processing", "needs_review", "reviewed", "approved", "retry_required", "expired"] as const;
 type ProofbenchStatus = typeof statuses[number];
@@ -53,7 +54,14 @@ export async function readProofbenchStatus(accountId: string) {
     if (await isHostedProofbench()) return (await readHostedCheck(accountId))?.status ?? "not_started";
     const settings = await localProofbenchSettings();
     if (!settings) return "unavailable";
-    return (await getProofbenchCheck(settings, accountId))?.status ?? "not_started";
+    const key = process.env.HB_PROOFBENCH_RESULT_SIGNING_KEY?.trim();
+    if (!key) return "unavailable";
+    const reference = referenceFor(accountId);
+    const response = await request(settings, "/v1/checks/by-reference/" + encodeURIComponent(reference) + "/result");
+    if (response.status === 404) return "not_started";
+    if (!response.ok) return "unavailable";
+    const result = verifyProofbenchResult((await response.json()).token, key, reference);
+    return result?.status ?? "unavailable";
   } catch {
     return "unavailable";
   }

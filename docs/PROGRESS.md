@@ -1,5 +1,19 @@
 # HousingBridge progress
 
+## Liquid-glass shell and account entry
+
+The account entry and shared navigation use selective glass styling with opaque fallbacks. Operational cards remain solid. Typecheck, lint, 59 unit tests and the production build passed locally. Safari and Firefox visual checks remain outstanding.
+
+## Proofbench signed-result contract
+
+Added a local synthetic signed-result endpoint to Proofbench and server-side verification in HousingBridge. HousingBridge now requires a valid, reference-bound signed result for local approval. The hosted staging fixture remains separate.
+
+Type checking passed in both repositories. HousingBridge lint and 55 unit tests passed. A local Proofbench API test verified a signed created result and denial for the other tenant. No hosted deployment or real identity verification was performed.
+
+## Dedicated account entry screens
+
+Sign-in and sign-up now use a focused, centered layout with a clear account-mode switch, email-code form, and Google option. The screens retain resource context and the existing authentication actions.
+
 ## Homepage purpose
 
 Added a responsive section explaining the directory’s purpose, the historical context of Treasury’s pandemic rental assistance, and the distinction between HousingBridge and funding providers. Typecheck, lint, and the three focused homepage Chromium tests passed locally.
@@ -515,3 +529,11 @@ Portable Playwright screenshots generated during `pnpm test:e2e`:
 
 - **Phase 2 (`19e3ee9`) and Phase 3A (`c26eebc`) committed locally (unpushed)**; **Phase 3B (Returning sandbox sign-in)** is independently verified and recorded in the local checkpoint following `c26eebc`.
 - **Remaining Phase 3 & staging work**: Official OAuth provider connections (including authorized Login.gov integration), password and account recovery / key-loss recovery flows (`/forgot-password`, `/recovery`, `/reset-password` remain static previews), role-enforced operational applicant/landlord/agency APIs beyond the openly browsable demo portals, hosted identity proofing callbacks, PostgreSQL/Prisma migration for multi-instance staging, and real notifications/payments. DevBridge remains suspended. [Roadmap](ROADMAP.md)
+# Public customer-care chat
+
+Integrated Tawk.to on public resource pages with a contact fallback and a
+general-support phone link. Local typecheck, lint, and 58 unit tests passed.
+Vercel staging reported READY. A synthetic visitor message and representative
+reply were observed in both the live widget and Tawk.to active chat, including
+at 390px width. The dashboard showed the incoming chat; device notification
+delivery and round-the-clock staffing remain unverified.

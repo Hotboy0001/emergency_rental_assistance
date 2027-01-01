@@ -19,3 +19,5 @@ out/
 *.log
 __pycache__/
 .vercel
+supabase/.temp/
+desktop.ini

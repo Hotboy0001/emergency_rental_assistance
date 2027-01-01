@@ -4,8 +4,20 @@ import { cache } from "react";
 import { getPilotSettings, hasPilotSessionCookie, pilotCookieOptions } from "./config";
 
 export async function getPilotAuth(writeCookies: boolean) {
-  const settings = getPilotSettings();
+  let settings = getPilotSettings();
   if (!settings) return null;
+
+  // Local development may run on a different port from the configured example.
+  // Keep the exact origin check for actions and never infer a hosted origin.
+  if (process.env.NODE_ENV === "development") {
+    const configured = new URL(settings.origin);
+    const host = (await headers()).get("host") ?? "";
+    const localHost = /^(localhost|127\.0\.0\.1)(?::(\d{1,5}))?$/.exec(host);
+    if (configured.protocol === "http:" && ["localhost", "127.0.0.1"].includes(configured.hostname) &&
+        localHost && (!localHost[2] || Number(localHost[2]) <= 65535)) {
+      settings = { ...settings, origin: new URL("http://" + host).origin };
+    }
+  }
 
   const jar = await cookies();
   const supabase = createServerClient(settings.projectUrl, settings.publishableKey, {

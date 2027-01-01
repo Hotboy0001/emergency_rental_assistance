@@ -1,12 +1,13 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { signInWithPilotEmail, signUpWithPilotEmail, verifyPilotPhone } from "./actions";
 
 export function PilotCodeForm({ userId, signUp = false, stateCode, topic }: { userId?: string; signUp?: boolean; stateCode?: string; topic?: string }) {
   const phone = userId !== undefined;
   const submitCode = phone ? verifyPilotPhone : signUp ? signUpWithPilotEmail : signInWithPilotEmail;
   const [state, action, pending] = useActionState(submitCode, {});
+  const [contact, setContact] = useState("");
   const label = phone ? "Phone number with country code" : "Email address";
 
   return (
@@ -21,7 +22,8 @@ export function PilotCodeForm({ userId, signUp = false, stateCode, topic }: { us
           name={phone ? "phone" : "email"}
           type={phone ? "tel" : "email"}
           autoComplete={phone ? "tel" : "email"}
-          defaultValue={state.contact}
+          value={contact}
+          onChange={(event) => setContact(event.currentTarget.value)}
           maxLength={phone ? 16 : 254}
           required
         />

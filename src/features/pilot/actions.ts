@@ -72,19 +72,29 @@ async function handlePilotEmailCode(
     return { message: "Enter a valid email address." };
   }
   if (form.get("intent") !== "verify") {
-    const { error } = await pilot.supabase.auth.signInWithOtp({ email: contact, options: { shouldCreateUser } });
-    return {
-      contact,
-      pending: !error || previous.pending,
-      message: error
-        ? "A code could not be sent. Check the address and wait before trying again."
-        : "Check your email for the six-digit code.",
-    };
+    try {
+      const { error } = await pilot.supabase.auth.signInWithOtp({ email: contact, options: { shouldCreateUser } });
+      return {
+        contact,
+        pending: !error || previous.pending,
+        message: error
+          ? "A code could not be sent. Check the address and wait before trying again."
+          : "Check your email for the six-digit code.",
+      };
+    } catch {
+      return { contact, pending: previous.pending, message: "Email sign-in is temporarily unavailable. Please try again." };
+    }
   }
 
   const token = String(form.get("code") ?? "").trim();
   if (!codePattern.test(token)) return { contact, pending: true, message: "Enter the six-digit code." };
-  const { error, data } = await pilot.supabase.auth.verifyOtp({ email: contact, token, type: "email" });
+  let result;
+  try {
+    result = await pilot.supabase.auth.verifyOtp({ email: contact, token, type: "email" });
+  } catch {
+    return { contact, pending: true, message: "Code verification is temporarily unavailable. Please try again." };
+  }
+  const { error, data } = result;
   if (error || !data.session) {
     return { contact, pending: true, message: "That code could not be verified. Try again or request a new code." };
   }

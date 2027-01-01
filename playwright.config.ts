@@ -17,6 +17,7 @@ export default defineConfig({
       HB_DRAFT_DB_PATH: ".housingbridge/e2e-drafts.sqlite",
       HB_IDENTITY_PROVIDER_URL: "http://127.0.0.1:43174",
       HB_PROOFBENCH_OPERATOR_KEY: "synthetic-playwright-proofbench",
+      HB_PROOFBENCH_RESULT_SIGNING_KEY: "synthetic-playwright-result-signing-key-0001",
     },
   }],
 });
