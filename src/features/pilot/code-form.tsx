@@ -22,11 +22,13 @@ export function PilotCodeForm({ userId, signUp = false, stateCode, topic }: { us
           name={phone ? "phone" : "email"}
           type={phone ? "tel" : "email"}
           autoComplete={phone ? "tel" : "email"}
+          aria-describedby={phone ? undefined : "pilot-email-hint"}
           value={contact}
           onChange={(event) => setContact(event.currentTarget.value)}
           maxLength={phone ? 16 : 254}
           required
         />
+        {!phone && <span id="pilot-email-hint" className="field-hint">We’ll send a six-digit sign-in code to this address.</span>}
       </div>
       {state.pending && (
         <div className="draft-field">
@@ -34,13 +36,15 @@ export function PilotCodeForm({ userId, signUp = false, stateCode, topic }: { us
           <input id="pilot-code" name="code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} />
         </div>
       )}
-      {state.message && <p role="status">{state.message}</p>}
+      <p className="pilot-form-status" role="status" aria-live="polite">
+        {pending ? "Please wait…" : state.message}
+      </p>
       <div className="actions">
         {state.pending && (
-          <button className="button" name="intent" value="verify" disabled={pending}>Verify code</button>
+          <button className="button" name="intent" value="verify" disabled={pending}>{pending ? "Verifying…" : "Verify code"}</button>
         )}
         <button className={state.pending ? "button secondary" : "button"} name="intent" value="send" disabled={pending}>
-          {state.pending ? "Send a new code" : phone ? "Text me a code" : "Email me a code"}
+          {pending ? "Please wait…" : state.pending ? "Send a new code" : phone ? "Text me a code" : "Email me a code"}
         </button>
       </div>
     </form>

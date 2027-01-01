@@ -15,15 +15,17 @@ export function PilotEntryView({ signUp = false, notice, state, topic }: { signU
 
   return (
     <div className="pilot-entry">
-      <div className="pilot-entry-brand"><Brand /><Link href="/find-assistance">Browse resources</Link></div>
+      <div className="pilot-entry-brand"><Brand /><Link href="/find-assistance" aria-label="Browse housing resources without an account">Browse resources</Link></div>
       <div className="pilot-entry-frame">
       <aside className="pilot-entry-art" aria-hidden="true">
-        <div className="pilot-art-heading">Housing resource access</div>
-        <HousingElevation />
+        <div className="pilot-art-intro">
+          <p className="pilot-art-label">HousingBridge account</p>
+          <div className="pilot-art-heading">Housing assistance and resources</div>
+        </div>
+        <div className="pilot-art-drawing"><HousingElevation /></div>
         <div className="pilot-art-caption"><span>HousingBridge</span><span>Residential elevation</span></div>
       </aside>
       <section className="pilot-entry-card glass-entry" aria-labelledby="pilot-entry-title">
-        <p className="pilot-entry-kicker">HousingBridge account</p>
         <h1 id="pilot-entry-title">{signUp ? "Create an account" : "Sign in"}</h1>
         <p className="pilot-entry-switch">
           {signUp ? <>Already have an account? <Link href={pilotContextUrl("/pilot", context.state, context.topic)}>Sign in</Link></> : <>Don’t have an account? <Link href={pilotContextUrl("/pilot/sign-up", context.state, context.topic)}>Sign up</Link></>}
@@ -37,7 +39,7 @@ export function PilotEntryView({ signUp = false, notice, state, topic }: { signU
         {settings.emailEnabled && (
           <>
             <PilotCodeForm signUp={signUp} stateCode={context.state} topic={context.topic} />
-            <div className="pilot-entry-divider">or</div>
+            <div className="pilot-entry-divider" aria-hidden="true">or</div>
           </>
         )}
         <form className="pilot-google-form" action={signInWithPilotGoogle.bind(null, signUp, context.state, context.topic)}>
@@ -62,7 +64,6 @@ export function PilotEntryView({ signUp = false, notice, state, topic }: { signU
           </form>
         )}
         {signUp && <p className="pilot-entry-hint">Your first authorized social sign-in creates your HousingBridge account.</p>}
-        <p className="pilot-entry-back"><Link href="/find-assistance">Browse housing resources without an account</Link></p>
       </section>
       </div>
     </div>
