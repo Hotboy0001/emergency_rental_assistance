@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getPilotActionAuth, getPilotUser } from "@/features/pilot/server";
-import { isHostedReviewer } from "@/features/proofbench/sandbox";
+import { isHostedVerificationReviewer as isHostedReviewer } from "@/features/pilot/hosted-database";
 import { getPilotDraft, hostedRequest, hostedSettings, pilotPresets, pilotPrograms, reviewerUrl,
   savePilotDraft, submitPilotDraft, validPreset, validProgram } from "@/features/pilot/hosted-proofbench";
 

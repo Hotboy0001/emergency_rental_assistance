@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { stagingDatabase } from "@/lib/staging-demo-store";
+import { hostedDatabase } from "./hosted-database";
 import { getPilotSettings } from "./config";
 import { verifyHostedResult } from "./hosted-proofbench-result";
 
@@ -21,15 +21,13 @@ export function hostedSettings() {
   const serviceKey = process.env.HB_PROOFBENCH_SERVICE_KEY ?? "";
   const resultKey = process.env.HB_PROOFBENCH_HOSTED_RESULT_KEY ?? "";
   const ssoKey = process.env.HB_PROOFBENCH_REVIEW_SSO_KEY ?? "";
-  if (!pilot || pilot.origin !== "https://housingbridge-staging.vercel.app" || !/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(origin) ||
+  if (!pilot || !process.env.HB_HOSTED_PROOFBENCH_DATABASE_URL || pilot.origin !== "https://housingbridge-staging.vercel.app" || !/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(origin) ||
       [serviceKey, resultKey, ssoKey].some(key => Buffer.byteLength(key) < 32) ||
       new Set([serviceKey, resultKey, ssoKey]).size !== 3) return null;
   return { origin, serviceKey, resultKey, ssoKey, pilotOrigin: pilot.origin };
 }
 function database() {
-  const sql = stagingDatabase();
-  if (!sql) throw new Error("Staging database unavailable");
-  return sql;
+  return hostedDatabase();
 }
 export async function getPilotDraft(userId: string): Promise<PilotDraft | null> {
   const sql = database();

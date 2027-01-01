@@ -8,10 +8,16 @@ Programme changes preserve a current identity approval. Email is required;
 Oakridge also requires a verified phone factor. Drafts remain editable while
 Proofbench is unavailable or review is pending.
 
-Apply `supabase/migrations/20261231090000_pilot_verification_drafts.sql` to the
-staging project using the database administrator. The migration grants only the
-existing `housingbridge_staging_app` role access. Keep the existing staging
-database URL and pilot settings server-side.
+Apply the HousingBridge staging schema, Proofbench reviewer schema and
+`supabase/migrations/20261231090000_pilot_verification_drafts.sql` in order to
+the staging Auth project using the database administrator. In the same project, run
+`supabase/setup/pilot-verification-login.sql` once. Save its returned password
+privately and configure `HB_HOSTED_PROOFBENCH_DATABASE_URL` with the session
+pooler URL for `housingbridge_pilot_verify_login.<project-ref>`. This separate
+connection leaves the existing `HB_STAGING_DATABASE_URL` and demo snapshots intact.
+The provisioning script grants the login access only to verification drafts and
+reviewer lookup. Populate the reviewer allowlist administratively with the
+approved reviewer's pilot Auth UUID before testing review.
 
 Configure the following server-only Vercel staging variables after following
 Proofbench's `HOSTED_INTEGRATION.md` provisioning guide.
